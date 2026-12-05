@@ -1,3 +1,8 @@
 [test]
 # Refuses every non-loopback connection a test makes. See the file.
-preload = ["./scripts/test-network-guard.ts"]
+# Makes Radix pick useLayoutEffect per call, so test file order cannot decide
+# whether a mounted dialog renders. See the file.
+preload = [
+	"./scripts/test-network-guard.ts",
+	"./packages/dashboard-web/src/test/radix-layout-effect-preload.ts",
+]
