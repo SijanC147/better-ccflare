@@ -126,7 +126,7 @@ async function runProxy(account: Account, body: ArrayBuffer): Promise<void> {
 				},
 				runtime: { port: 8080, clientId: "test" },
 				provider: { name: "unused-context-provider" },
-				asyncWriter: { enqueue: mock(() => {}) },
+				asyncWriter: { enqueue: mock(() => true) },
 				config: { getStorePayloads: () => true },
 				internalProbeSecret: "test-secret",
 			}),

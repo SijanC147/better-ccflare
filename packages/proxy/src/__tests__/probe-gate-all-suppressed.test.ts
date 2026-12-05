@@ -130,7 +130,7 @@ function makeContext(account: Account): ProxyContext {
 			observeUpstream: undefined,
 			prepareRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 
@@ -293,7 +293,7 @@ describe("handleProxy — multi-account all-suppressed pool forwards a terminal 
 					observeUpstream: undefined,
 					prepareRequest: undefined,
 				},
-				asyncWriter: { enqueue: mock(() => {}) },
+				asyncWriter: { enqueue: mock(() => true) },
 			});
 
 			// "Request C": both candidates are probe-gate suppressed. The main
@@ -457,7 +457,7 @@ describe("handleProxy — combo-fallback pool all-suppressed retries ungated (de
 					observeUpstream: undefined,
 					prepareRequest: undefined,
 				},
-				asyncWriter: { enqueue: mock(() => {}) },
+				asyncWriter: { enqueue: mock(() => true) },
 			});
 
 			const response = await handleProxy(
@@ -582,7 +582,7 @@ describe("handleProxy — front candidate attempted, later candidate suppressed 
 					observeUpstream: undefined,
 					prepareRequest: undefined,
 				},
-				asyncWriter: { enqueue: mock(() => {}) },
+				asyncWriter: { enqueue: mock(() => true) },
 			});
 
 			const response = await handleProxy(

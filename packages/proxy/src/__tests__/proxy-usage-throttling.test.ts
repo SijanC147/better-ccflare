@@ -94,7 +94,7 @@ function makeContext(account: Account): ProxyContext {
 			// Absent in production means the default (for observeRequest, the codex observer); undefined keeps the path the old literal took.
 			observeRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

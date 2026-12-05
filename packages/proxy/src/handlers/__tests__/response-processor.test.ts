@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { BunSqlAdapter } from "@better-ccflare/database";
 import type { Account } from "@better-ccflare/types";
 import { makeProxyContext } from "../../__tests__/proxy-context-fixture";
+import { INTERNAL_PROBE_SECRET_HEADER } from "../proxy-types";
 import {
 	handleRateLimitResponse,
 	processProxyResponse,
@@ -116,6 +117,7 @@ function makeCtx(opts: {
 				// the assertions we care about, sync execution is equivalent and
 				// avoids needing to flush a queue.
 				void job();
+				return true;
 			},
 		},
 	});
@@ -164,12 +166,20 @@ function makeCtxWithReason(opts: {
 			},
 			updateAccountUsage: async () => {},
 			updateAccountRateLimitMeta: async () => {},
+			// A verified keepalive probe now takes the session-bypass branch, which
+			// increments the counters through getAdapter().run() rather than
+			// updateAccountUsage.
+			getAdapter: () =>
+				({
+					run: async (_sql: string, _params?: unknown[]) => {},
+				}) as BunSqlAdapter,
 			updateRequestUsage: async () => {},
 		},
 		asyncWriter: {
 			enqueue: (job: () => void | Promise<void>) => {
 				calls.enqueueCount++;
 				void job();
+				return true;
 			},
 		},
 		internalProbeSecret: "test-secret",
@@ -588,5 +598,98 @@ describe("processProxyResponse — in-memory cooldown mutation", () => {
 
 		// No mutation needed — already null
 		expect(account.rate_limited_until).toBeNull();
+	});
+});
+
+describe("processProxyResponse — session bypass requires a verified probe", () => {
+	const PROBE_SECRET = "probe-secret";
+
+	function makeSessionCtx() {
+		const usageCalls: Array<{
+			accountId: string;
+			startedAt?: number | undefined;
+		}> = [];
+		const sqlWrites: string[] = [];
+		const ctx = makeProxyContext({
+			provider: {
+				name: "anthropic",
+				isStreamingResponse: () => false,
+				parseRateLimit: () => ({ isRateLimited: false }),
+				// Optional on Provider: named as undefined so the absent-member
+				// branch runs, as the fixture's header asks.
+				parseUsage: undefined,
+				extractUsageInfo: undefined,
+			},
+			dbOps: {
+				updateAccountUsage: async (accountId: string, startedAt?: number) => {
+					usageCalls.push({ accountId, startedAt });
+				},
+				updateAccountRateLimitMeta: async () => {},
+				resetConsecutiveRateLimits: async () => {},
+				getAdapter: () =>
+					({
+						get: async () => ({ rate_limited_until: null }),
+						run: async (sql: string) => {
+							sqlWrites.push(sql);
+						},
+					}) as unknown as BunSqlAdapter,
+				updateRequestUsage: async () => {},
+			},
+			asyncWriter: {
+				enqueue: (job: () => void | Promise<void>) => {
+					void job();
+					return true;
+				},
+			},
+			internalProbeSecret: PROBE_SECRET,
+		});
+		return { ctx, usageCalls, sqlWrites };
+	}
+
+	function okResponse(): Response {
+		return new Response("{}", {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	}
+
+	const counterSql = (sql: string) =>
+		sql.includes("request_count = request_count + 1");
+
+	it("increments session fields for a bare bypass-session header", async () => {
+		const { ctx, usageCalls, sqlWrites } = makeSessionCtx();
+		const headers = new Headers({
+			"x-better-ccflare-bypass-session": "true",
+		});
+
+		await processProxyResponse(okResponse(), makeAccount(), ctx, "req-1", {
+			path: "/v1/messages",
+			headers,
+			timestamp: Date.now(),
+		});
+
+		// An ordinary client header must not skip session tracking.
+		expect(usageCalls).toEqual([
+			{ accountId: "acct-1", startedAt: expect.any(Number) },
+		]);
+		expect(sqlWrites.some(counterSql)).toBe(false);
+	});
+
+	it("takes the bypass branch for a correctly signed internal probe", async () => {
+		const { ctx, usageCalls, sqlWrites } = makeSessionCtx();
+		const headers = new Headers({
+			"x-better-ccflare-bypass-session": "true",
+			"x-better-ccflare-auto-refresh": "true",
+			[INTERNAL_PROBE_SECRET_HEADER]: PROBE_SECRET,
+		});
+
+		await processProxyResponse(okResponse(), makeAccount(), ctx, "req-1", {
+			path: "/v1/messages",
+			headers,
+			timestamp: Date.now(),
+		});
+
+		expect(usageCalls).toEqual([]);
+		expect(sqlWrites.some(counterSql)).toBe(true);
 	});
 });

@@ -50,7 +50,7 @@ function makeDbOps(thrown: unknown) {
 					id: "slot-1",
 					combo_id: "combo-1",
 					account_id: "acc-1",
-					model: "m",
+					model: "old-pin",
 					priority: 0,
 					enabled: true,
 				},

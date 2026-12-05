@@ -89,7 +89,7 @@ function makeContext(): ProxyContext {
 			})),
 		},
 		provider: { name: "anthropic" },
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

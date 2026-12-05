@@ -154,8 +154,9 @@ function makeCtx(): ProxyContext {
 		// the real parseRateLimit and processResponse run.
 		provider: { name: "anthropic" },
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 		config: { getStorePayloads: () => true },

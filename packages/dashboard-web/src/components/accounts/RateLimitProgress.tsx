@@ -4,6 +4,7 @@ import {
 	type CodexCreditsData,
 	type FullUsageData,
 	PROVIDER_NAMES,
+	type TokenHarborDashboardUsageData,
 	type XaiUsageData,
 } from "@better-ccflare/types";
 import { useEffect, useState } from "react";
@@ -158,11 +159,16 @@ interface RateLimitProgressProps {
 	usageThrottledUntil?: number | null; // Timestamp (ms) until proactive usage throttling clears
 	usageThrottledWindows?: string[]; // Exact usage windows currently being throttled
 	provider: string;
-	// Server-computed peak state (/api/accounts). Read for DeepSeek only, whose
-	// window depends on the server's Chinese holiday calendar. Zai and Anthropic
-	// badges are computed here from ZAI_PEAK_WINDOW / ANTHROPIC_PEAK_WINDOW in
-	// the vendor's own zone, with a countdown.
-	peakHours?: { active: boolean } | null | undefined;
+	// Server-computed peak state (/api/accounts). Read for DeepSeek and
+	// TokenHarbor only: DeepSeek's window depends on the server's Chinese
+	// holiday calendar, and TokenHarbor's `grace` (quota left before the weekly
+	// reset) is the server's call. Zai and Anthropic badges are computed here
+	// from ZAI_PEAK_WINDOW / ANTHROPIC_PEAK_WINDOW in the vendor's own zone,
+	// with a countdown.
+	peakHours?:
+		| { active: boolean; grace?: boolean | undefined }
+		| null
+		| undefined;
 	// TokenHarbor: models the account's listing marks peak-priced
 	peakPricedModels?: string[] | null | undefined;
 	className?: string;
@@ -326,7 +332,12 @@ function computeProjectedMessage(
 	if (timeToExhaustMs < remaining) {
 		return `Runs out ${formatDuration(remaining - timeToExhaustMs)} before reset`;
 	}
-	return `Resets ${formatDuration(timeToExhaustMs - remaining)} before exhaustion`;
+	// Headroom in hours is meaningless past the reset; state projected use at reset instead.
+	const projectedPct = Math.min(
+		100,
+		Math.round((f * (resetMs - startMs) * 100) / elapsed),
+	);
+	return `On pace for ~${projectedPct}% at reset`;
 }
 
 function DeepseekPeakBadge({ isPeak }: { isPeak: boolean }) {
@@ -359,27 +370,40 @@ function DeepseekPeakBadge({ isPeak }: { isPeak: boolean }) {
  */
 function TokenHarborPeakBadge({
 	isPeak,
+	grace = false,
 	models,
 }: {
 	isPeak: boolean;
+	grace?: boolean | undefined;
 	models?: string[] | null;
 }) {
 	const which =
 		models && models.length > 0 ? models.join(", ") : "peak-priced models";
+	// Grace is still peak pricing; only the skip is off, to spend leftover quota.
+	const peak = isPeak || grace;
 	return (
 		<div className="flex items-center gap-2">
 			<span
 				className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full ${
-					isPeak
+					peak
 						? "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400"
 						: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
 				}`}
 			>
 				<span
-					className={`h-1.5 w-1.5 rounded-full ${isPeak ? "bg-orange-500" : "bg-green-500"}`}
+					className={`h-1.5 w-1.5 rounded-full ${peak ? "bg-orange-500" : "bg-green-500"}`}
 				/>
-				{isPeak ? `Peak pricing: ${which}` : "Off-peak pricing"}
+				{peak ? `Peak pricing: ${which}` : "Off-peak pricing"}
 			</span>
+			{grace && (
+				<span
+					className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
+					title="Inside the last hours before this account's weekly reset with quota left, so peak-priced models are used at peak price instead of letting the allowance expire."
+				>
+					<span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+					Using up quota before reset
+				</span>
+			)}
 		</div>
 	);
 }
@@ -432,14 +456,18 @@ export function RateLimitProgress({
 				</div>
 			);
 		}
-		// TokenHarbor has no usage windows either, so this early return is its
-		// normal path. Its peak pricing is per model, so the badge names the
-		// affected models rather than a provider-wide window.
-		if (provider === "anthropic-compatible" && peakHours) {
+		// TokenHarbor's peak pricing is per model, so the badge names the
+		// affected models rather than a provider-wide window. Legacy accounts
+		// still on "anthropic-compatible" have the same listing.
+		if (
+			(provider === "tokenharbor" || provider === "anthropic-compatible") &&
+			peakHours
+		) {
 			return (
 				<div className={cn("space-y-3", className)}>
 					<TokenHarborPeakBadge
 						isPeak={peakHours.active}
+						grace={peakHours.grace}
 						models={peakPricedModels}
 					/>
 				</div>
@@ -632,6 +660,19 @@ export function RateLimitProgress({
 		);
 	})();
 
+	// TokenHarbor serves both allowances (Pass and free models) under
+	// `tokenharbor`, sharing one seven_day window.
+	const isTokenHarborData = (() => {
+		if (!usageData || typeof usageData !== "object") return false;
+		const th = (usageData as { tokenharbor?: unknown }).tokenharbor;
+		return (
+			th !== null &&
+			typeof th === "object" &&
+			"plan_used_pct" in th &&
+			"used_pct" in th
+		);
+	})();
+
 	// Anthropic-style quota data is shared by Anthropic and Codex; detect by shape, not provider name.
 	const hasAnthropicStyleData =
 		usageData != null &&
@@ -647,7 +688,8 @@ export function RateLimitProgress({
 		!isMinimaxData &&
 		!isZaiData &&
 		!isNanoGPTData &&
-		!isOpencodeGoData;
+		!isOpencodeGoData &&
+		!isTokenHarborData;
 
 	if (isAlibabaData && showWeekly) {
 		const alibabaData = usageData as {
@@ -695,6 +737,30 @@ export function RateLimitProgress({
 				resetTime: typeof w.resets_at === "string" ? w.resets_at : null,
 			});
 		}
+	} else if (isTokenHarborData && showWeekly) {
+		// Two allowances over one shared 7-day window: the paid Pass
+		// (plan_used_pct) and the free-model pool (used_pct). Their exhausted
+		// flags decide the label, not the percentage, since a spent allowance
+		// can still read below 100 at the bump that spent it.
+		const thData = usageData as TokenHarborDashboardUsageData;
+		const th = thData.tokenharbor;
+		const resetsAt = th.resets_at ?? thData.seven_day.resets_at;
+		usages.push({
+			utilization: th.plan_used_pct,
+			window: "seven_day",
+			resetTime: resetsAt,
+			label: th.plan_name ? `Pass (${th.plan_name})` : "Pass",
+			exhausted: th.plan_exhausted,
+			severity: th.plan_exhausted ? "critical" : undefined,
+		});
+		usages.push({
+			utilization: th.used_pct,
+			window: "seven_day",
+			resetTime: resetsAt,
+			label: "Free models",
+			exhausted: th.exhausted,
+			severity: th.exhausted ? "critical" : undefined,
+		});
 	} else if (isMinimaxData && showWeekly) {
 		// MiniMax Token Plan usage data — show 5-hour and 7-day windows from
 		// each window's own `utilization` and `resetAt` (camelCase, epoch ms).
@@ -936,12 +1002,14 @@ export function RateLimitProgress({
 			{provider === "deepseek" && peakHours && (
 				<DeepseekPeakBadge isPeak={peakHours.active} />
 			)}
-			{provider === "anthropic-compatible" && peakHours && (
-				<TokenHarborPeakBadge
-					isPeak={peakHours.active}
-					models={peakPricedModels}
-				/>
-			)}
+			{(provider === "tokenharbor" || provider === "anthropic-compatible") &&
+				peakHours && (
+					<TokenHarborPeakBadge
+						isPeak={peakHours.active}
+						grace={peakHours.grace}
+						models={peakPricedModels}
+					/>
+				)}
 			{hasOrphanThrottledWindow && usageThrottledUntil != null && (
 				<div className="flex items-center justify-between">
 					<span className="text-xs text-amber-600 dark:text-amber-400">
@@ -1096,6 +1164,11 @@ export function RateLimitProgress({
 											{usage.isActive && (
 												<span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-red-500 dark:text-red-400">
 													binding
+												</span>
+											)}
+											{usage.exhausted && (
+												<span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-red-500 dark:text-red-400">
+													exhausted
 												</span>
 											)}
 										</span>

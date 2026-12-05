@@ -146,7 +146,7 @@ function makeContext(account: Account): ProxyContext {
 		},
 		// No-op enqueue: background bookkeeping jobs are never invoked, so this
 		// test does not need to mock ctx.dbOps.getAdapter/updateAccountUsage/etc.
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		internalProbeSecret: "test-secret",
 	});
 }

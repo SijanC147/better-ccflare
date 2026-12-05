@@ -155,7 +155,7 @@ function makeContext(
 			getForceAccountModel: () => false,
 		},
 		provider: { name: "anthropic" },
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

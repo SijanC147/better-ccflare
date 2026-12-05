@@ -141,6 +141,7 @@ function makeCtx(opts: {
 			enqueue: (job: () => void | Promise<void>) => {
 				calls.enqueueCount++;
 				void job();
+				return true;
 			},
 		},
 	});
@@ -338,6 +339,7 @@ describe("updateAccountMetadata — extractUsageInfo clone lifecycle", () => {
 				enqueue: (job: () => void | Promise<void>) => {
 					calls.enqueueCount++;
 					void job();
+					return true;
 				},
 			},
 		});

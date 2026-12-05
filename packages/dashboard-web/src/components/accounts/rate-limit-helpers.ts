@@ -6,6 +6,7 @@
  * same rows as this dashboard (SB23-2259); it is re-exported here so existing
  * imports keep working. What remains below is dashboard-only.
  */
+import type { UsageDisplay as CoreUsageDisplay } from "@better-ccflare/core";
 import type { AnthropicUsageData } from "@better-ccflare/types";
 
 export {
@@ -16,8 +17,16 @@ export {
 	isUsageWindow,
 	isWeeklyWindow,
 	severityColor,
-	type UsageDisplay,
 } from "@better-ccflare/core";
+
+/**
+ * A single progress-bar row rendered by RateLimitProgress: the shared row
+ * from `@better-ccflare/core`, plus what only the dashboard draws.
+ */
+export interface UsageDisplay extends CoreUsageDisplay {
+	/** True when the provider reports this allowance spent (TokenHarbor). */
+	exhausted?: boolean | undefined;
+}
 
 /**
  * The unit an extra-usage amount is counted in. `null` means the payload gave

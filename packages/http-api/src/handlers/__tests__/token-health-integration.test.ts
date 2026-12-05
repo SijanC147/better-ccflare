@@ -7,7 +7,10 @@ import {
 	getAccountsNeedingReauth,
 } from "@better-ccflare/proxy";
 import type { Account } from "@better-ccflare/types";
-import { createAccountTokenHealthHandler } from "../token-health";
+import {
+	createAccountTokenHealthHandler,
+	createReauthNeededHandler,
+} from "../token-health";
 
 // Mock database operations for testing
 const mockAccounts: Account[] = [
@@ -172,7 +175,7 @@ describe("Token Health HTTP API Integration", () => {
 			expect(needingReauth.length).toBeGreaterThanOrEqual(1);
 			// The specific account may vary based on implementation details
 			expect(
-				needingReauth.some((acc) => acc.name.includes("test-account")),
+				needingReauth.some((acc) => acc.accountName.includes("test-account")),
 			).toBe(true);
 		});
 
@@ -183,6 +186,46 @@ describe("Token Health HTTP API Integration", () => {
 			expect(emptyHealthReport.accounts).toHaveLength(0);
 			expect(emptyHealthReport.summary.total).toBe(0);
 			expect(emptyNeedingReauth).toHaveLength(0);
+		});
+	});
+
+	describe("createReauthNeededHandler — credential hygiene", () => {
+		it("returns health entries without credential fields", async () => {
+			const account = {
+				id: "acc-secret",
+				name: "needs-reauth",
+				provider: "anthropic",
+				refresh_token: "secret-refresh-token",
+				access_token: "secret-access-token",
+				api_key: "secret-api-key",
+				created_at: Date.now() - 120 * 24 * 60 * 60 * 1000,
+				refresh_token_issued_at: null,
+			};
+			const dbOps = {
+				getAllAccounts: async () => [account],
+			} as unknown as DatabaseOperations;
+
+			const response = await createReauthNeededHandler(dbOps)();
+			const raw = await response.text();
+			const body = JSON.parse(raw) as {
+				success: boolean;
+				data: {
+					accounts: Array<{ accountName: string }>;
+					count: number;
+					needsReauth: boolean;
+				};
+			};
+
+			expect(body.success).toBe(true);
+			expect(body.data.accounts).toHaveLength(1);
+			expect(body.data.accounts[0]?.accountName).toBe("needs-reauth");
+			expect(body.data.count).toBe(1);
+			expect(body.data.needsReauth).toBe(true);
+
+			expect(raw).not.toContain("api_key");
+			expect(raw).not.toContain("refresh_token");
+			expect(raw).not.toContain("access_token");
+			expect(raw).not.toContain("secret-");
 		});
 	});
 

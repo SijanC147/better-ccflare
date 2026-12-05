@@ -110,6 +110,7 @@ function makeCtxWithReason() {
 			enqueue: (job: () => void | Promise<void>) => {
 				calls.enqueueCount++;
 				void job();
+				return true;
 			},
 		},
 	});
@@ -223,6 +224,7 @@ describe("forwardToClient — real mid-stream sniffer call form", () => {
 			asyncWriter: {
 				enqueue: (job: () => void | Promise<void>) => {
 					void job();
+					return true;
 				},
 			},
 		});
@@ -360,6 +362,7 @@ describe("forwardToClient — mid-stream keepalive exemption", () => {
 			asyncWriter: {
 				enqueue: (job: () => void | Promise<void>) => {
 					void job();
+					return true;
 				},
 			},
 			internalProbeSecret: KEEPALIVE_SECRET,

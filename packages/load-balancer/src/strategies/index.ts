@@ -66,7 +66,11 @@ export class SessionStrategy implements LoadBalancingStrategy {
 		const rateLimitWindowReset =
 			(account.provider === PROVIDER_NAMES.ANTHROPIC && // Explicit provider check for Anthropic usage windows
 				account.rate_limit_reset &&
-				account.rate_limit_reset < now - 1000) || // 1 second buffer for clock skew protection
+				account.rate_limit_reset < now - 1000 && // 1 second buffer for clock skew protection
+				// Same rationale as codexWindowHasReset: only a boundary this
+				// session crossed counts; an older reset is stale telemetry.
+				account.session_start !== null &&
+				account.session_start < account.rate_limit_reset) ||
 			codexWindowHasReset(account, now);
 
 		if (fixedDurationExpired || rateLimitWindowReset) {
@@ -204,18 +208,15 @@ export class SessionStrategy implements LoadBalancingStrategy {
 		return available[0]?.id ?? null;
 	}
 
-	select(accounts: Account[], meta: RequestMeta): Account[] {
+	select(
+		accounts: Account[],
+		meta: RequestMeta,
+		bypassSession = false,
+	): Account[] {
 		const now = Date.now();
 
-		// Check if session tracking should be bypassed (for auto-refresh messages)
-		const bypassHeader = meta.headers?.get("x-better-ccflare-bypass-session");
-		const bypassSession = bypassHeader === "true";
-
 		if (bypassSession) {
-			this.log.info(
-				`Bypass header: ${bypassHeader}, bypassSession: ${bypassSession}`,
-			);
-			this.log.info("Session tracking bypassed due to bypass header");
+			this.log.debug("Session tracking bypassed for a verified internal probe");
 		}
 
 		// Cache availability checks within this request lifecycle

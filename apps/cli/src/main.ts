@@ -60,7 +60,10 @@ if (process.argv[1]) {
 	}
 }
 
-const rawArguments = process.argv.slice(2);
+// Imported (by a test of parseArgs) rather than run, the module must not act
+// on the importer's argv or read the user's .env files: main() itself only
+// runs under import.meta.main, below.
+const rawArguments = import.meta.main ? process.argv.slice(2) : [];
 // parseArgs throws for an invalid option value (an API key limit spec, a
 // lone --cost-tracking). It runs here, outside main()'s catch, so report it
 // the way main() reports its own errors instead of as an uncaught exception.
@@ -77,7 +80,7 @@ try {
 const isInformationalCommand = parsedArguments.version || parsedArguments.help;
 
 // Version/help must be side-effect free: do not inspect user configuration.
-if (!isInformationalCommand) {
+if (import.meta.main && !isInformationalCommand) {
 	for (const envPath of possibleEnvPaths) {
 		const result = config({ path: envPath, quiet: true });
 		if (result.parsed && Object.keys(result.parsed).length > 0) {
@@ -168,6 +171,7 @@ interface ParsedArgs {
 		| "anthropic-compatible"
 		| "openai-compatible"
 		| "nanogpt"
+		| "tokenharbor"
 		| "bedrock"
 		| "vertex-ai"
 		| "kilo"
@@ -571,9 +575,22 @@ Legend:
 }
 
 /**
+ * Expand `--flag=value` into `--flag value` so every value-taking flag accepts
+ * the equals form. Split on the first `=` only; values may contain `=`.
+ */
+function normalizeEqualsSyntax(args: string[]): string[] {
+	return args.flatMap((arg) => {
+		if (!arg.startsWith("--")) return [arg];
+		const eq = arg.indexOf("=");
+		return eq === -1 ? [arg] : [arg.slice(0, eq), arg.slice(eq + 1)];
+	});
+}
+
+/**
  * Parse command line arguments
  */
-function parseArgs(args: string[]): ParsedArgs {
+export function parseArgs(rawArgs: string[]): ParsedArgs {
+	const args = normalizeEqualsSyntax(rawArgs);
 	if (
 		args.includes("--cost-tracking") &&
 		(args.length > 2 || args[0] !== "--cost-tracking")
@@ -630,8 +647,11 @@ function parseArgs(args: string[]): ParsedArgs {
 	// `tui` is the one positional subcommand. Everything after it belongs to
 	// parseTuiArgs, so `tui overview --port 8081` names the server to read
 	// rather than a port to bind, and nothing below sees those arguments.
+	// It gets the arguments as typed: parseTuiArgs reads `--flag=value`
+	// itself and refuses a value on a boolean flag, which the split above
+	// would turn into a stray positional.
 	if (args[0] === "tui") {
-		const result = parseTuiArgs(args.slice(1));
+		const result = parseTuiArgs(rawArgs.slice(1));
 		if (!result.ok) {
 			console.error(`❌ ${result.message}`);
 			fastExit(1);
@@ -720,6 +740,7 @@ function parseArgs(args: string[]): ParsedArgs {
 					| "anthropic-compatible"
 					| "openai-compatible"
 					| "nanogpt"
+					| "tokenharbor"
 					| "bedrock"
 					| "kilo"
 					| "alibaba-coding-plan"
@@ -746,6 +767,7 @@ function parseArgs(args: string[]): ParsedArgs {
 					| "minimax"
 					| "deepseek"
 					| "nanogpt"
+					| "tokenharbor"
 					| "anthropic-compatible"
 					| "openai-compatible"
 					| "bedrock"
@@ -768,6 +790,7 @@ function parseArgs(args: string[]): ParsedArgs {
 					| "minimax"
 					| "deepseek"
 					| "nanogpt"
+					| "tokenharbor"
 					| "anthropic-compatible"
 					| "openai-compatible"
 					| "bedrock"
@@ -790,6 +813,7 @@ function parseArgs(args: string[]): ParsedArgs {
 					"minimax",
 					"deepseek",
 					"nanogpt",
+					"tokenharbor",
 					"anthropic-compatible",
 					"openai-compatible",
 					"bedrock",
@@ -1209,13 +1233,14 @@ Options:
   --ssl-cert <path>    Path to SSL certificate file (enables HTTPS)
   --stats              Show statistics (JSON output)
   --add-account <name> Add a new account
-    --mode <claude-oauth|console|zai|minimax|deepseek|nanogpt|anthropic-compatible|openai-compatible|bedrock|kilo|alibaba-coding-plan|codex|codebuddy|xai|ollama|sailresearch|opencode-go>  Account mode (default: claude-oauth)
+    --mode <claude-oauth|console|zai|minimax|deepseek|nanogpt|tokenharbor|anthropic-compatible|openai-compatible|bedrock|kilo|alibaba-coding-plan|codex|codebuddy|xai|ollama|sailresearch|opencode-go>  Account mode (default: claude-oauth)
       claude-oauth: Claude CLI account (OAuth)
       console: Claude API account (OAuth)
       zai: z.ai account (API key)
       minimax: Minimax account (API key)
       deepseek: DeepSeek account (API key)
       nanogpt: NanoGPT provider (API key)
+      tokenharbor: TokenHarbor provider (API key)
       anthropic-compatible: Anthropic-compatible provider (API key)
       openai-compatible: OpenAI-compatible provider (API key)
       bedrock: AWS Bedrock account (AWS profile credentials)
@@ -1439,6 +1464,7 @@ Examples:
 			console.error("  --mode minimax         Minimax account (API key)");
 			console.error("  --mode deepseek        DeepSeek account (API key)");
 			console.error("  --mode nanogpt         NanoGPT account (API key)");
+			console.error("  --mode tokenharbor     TokenHarbor account (API key)");
 			console.error(
 				"  --mode anthropic-compatible  Anthropic-compatible provider",
 			);
@@ -1976,11 +2002,13 @@ Examples:
 	await new Promise(() => {});
 }
 
-// Run main and handle errors
-main().catch(async (error) => {
-	console.error("Error:", error.message);
-	await exitGracefully(1);
-});
+// Run main and handle errors (only when executed, not when imported by tests)
+if (import.meta.main) {
+	main().catch(async (error) => {
+		console.error("Error:", error.message);
+		await exitGracefully(1);
+	});
+}
 
 // Handle process termination. When the server is running it owns shutdown
 // (see serverOwnsShutdown); these handlers cover short-lived CLI commands.

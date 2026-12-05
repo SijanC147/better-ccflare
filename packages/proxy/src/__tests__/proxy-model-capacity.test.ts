@@ -93,7 +93,7 @@ function makeContext(
 			// Absent in production means the default (for observeRequest, the codex observer); undefined keeps the path the old literal took.
 			observeRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 
@@ -255,8 +255,9 @@ function makeComboContext(
 			observeRequest: undefined,
 		},
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 	});

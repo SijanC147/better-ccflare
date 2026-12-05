@@ -1,7 +1,14 @@
 import { Logger } from "@better-ccflare/logger";
 import type { BunSqlAdapter } from "./adapters/bun-sql-adapter";
+import {
+	addTokenHarborToAllowedProviders,
+	isTokenHarborCustomEndpoint,
+} from "./tokenharbor-promotion";
 
 const log = new Logger("DatabaseMigrations-PG");
+
+/** Marker id for the one-time double-counted request-counter correction. */
+const RECOUNT_ACCOUNT_REQUESTS_V1 = "recount_account_requests_v1";
 
 /**
  * PostgreSQL SQLSTATE for duplicate_column. Bun's `Bun.SQL` PostgresError
@@ -220,6 +227,7 @@ export async function ensureSchemaPg(adapter: BunSqlAdapter): Promise<void> {
 		CREATE TABLE IF NOT EXISTS oauth_sessions (
 			id TEXT PRIMARY KEY,
 			account_name TEXT NOT NULL,
+			account_id TEXT,
 			verifier TEXT NOT NULL,
 			mode TEXT NOT NULL,
 			custom_endpoint TEXT,
@@ -455,6 +463,14 @@ export async function ensureSchemaPg(adapter: BunSqlAdapter): Promise<void> {
 
 	// Create web_tool_calls table (see SQLite migration for rationale).
 	await createWebToolCallsTablePg(adapter);
+
+	// Applied one-time data migrations, so they run exactly once per database.
+	await adapter.unsafe(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			id TEXT PRIMARY KEY,
+			applied_at BIGINT NOT NULL
+		)
+	`);
 
 	log.info("PostgreSQL schema ensured");
 }
@@ -746,7 +762,9 @@ async function collapseAccountDuplicatesPreservingStatePg(
 			//              shorten a cooldown) and the 0/1 flag columns.
 			//   MIN      — created_at (oldest birth), rate_limit_remaining (most
 			//              conservative estimate of what is left).
-			//   SUM      — lifetime/session counters, so history survives.
+			//   SUM      — lifetime counters, so history survives. session_request_count
+			//              is the exception: it counts one session, so the survivor
+			//              takes the count from the row owning the latest session_start.
 			//   COALESCE — survivor's own value, else the freshest non-NULL in
 			//              the group (credentials and config columns).
 			//
@@ -781,7 +799,8 @@ async function collapseAccountDuplicatesPreservingStatePg(
 			   created_at = (SELECT MIN(created_at) FROM accounts ${PG_GROUP_SCOPE}),
 			   request_count = (SELECT SUM(COALESCE(request_count, 0)) FROM accounts ${PG_GROUP_SCOPE}),
 			   total_requests = (SELECT SUM(COALESCE(total_requests, 0)) FROM accounts ${PG_GROUP_SCOPE}),
-			   session_request_count = (SELECT SUM(COALESCE(session_request_count, 0)) FROM accounts ${PG_GROUP_SCOPE}),
+			   session_request_count = (SELECT COALESCE(session_request_count, 0) FROM accounts ${PG_GROUP_SCOPE}
+			                            ORDER BY COALESCE(session_start, 0) DESC, created_at DESC LIMIT 1),
 			   priority = (SELECT MAX(COALESCE(priority, 0)) FROM accounts ${PG_GROUP_SCOPE}),
 			   consecutive_rate_limits = (SELECT MAX(COALESCE(consecutive_rate_limits, 0)) FROM accounts ${PG_GROUP_SCOPE}),
 			   paused = (SELECT MAX(COALESCE(paused, 0)) FROM accounts ${PG_GROUP_SCOPE}),
@@ -1726,6 +1745,11 @@ export async function runMigrationsPg(adapter: BunSqlAdapter): Promise<void> {
 			definition:
 				"ALTER TABLE combo_slots ADD COLUMN min_reset_remaining_ms BIGINT",
 		},
+		{
+			table: "oauth_sessions",
+			column: "account_id",
+			definition: "ALTER TABLE oauth_sessions ADD COLUMN account_id TEXT",
+		},
 	];
 
 	// Track whether api_keys.role was just added so we can backfill existing
@@ -2503,6 +2527,122 @@ export async function runMigrationsPg(adapter: BunSqlAdapter): Promise<void> {
 		);
 	} catch (_error) {
 		// Ignore if fails
+	}
+
+	// TokenHarbor is now a first-class provider. Idempotent: after the first
+	// run no row still matches, and the custom_endpoint is kept as-is. The host
+	// is checked in JS because a LIKE cannot normalise case, ports or JSON.
+	try {
+		const candidates = await adapter.query<{
+			id: string;
+			custom_endpoint: string;
+		}>(
+			`SELECT id, custom_endpoint FROM accounts
+			 WHERE provider = 'anthropic-compatible' AND custom_endpoint IS NOT NULL`,
+		);
+		const promotedIds = candidates
+			.filter((row) => isTokenHarborCustomEndpoint(row.custom_endpoint))
+			.map((row) => row.id);
+
+		// Keys that allowlisted the shared `anthropic-compatible` string would
+		// otherwise lose the accounts just promoted. NULL and [] keep their
+		// meaning (unrestricted / deny-all). Only a real promotion backfills, so
+		// an admin's later removal of "tokenharbor" survives the next boot.
+		// Backfill first: if the process dies in between, the next boot still
+		// sees the candidates and finishes the job.
+		if (promotedIds.length > 0) {
+			const apiKeys = await adapter.query<{
+				id: string;
+				allowed_providers: string;
+			}>(
+				"SELECT id, allowed_providers FROM api_keys WHERE allowed_providers IS NOT NULL",
+			);
+			let changedKeys = 0;
+			for (const key of apiKeys) {
+				const updated = addTokenHarborToAllowedProviders(key.allowed_providers);
+				if (updated === null) continue;
+				await adapter.run(
+					"UPDATE api_keys SET allowed_providers = ? WHERE id = ?",
+					[updated, key.id],
+				);
+				changedKeys++;
+			}
+			backfillWork.recordChanged("api_keys", changedKeys);
+		}
+
+		let promotedTokenHarbor = 0;
+		for (const id of promotedIds) {
+			promotedTokenHarbor += await adapter.runWithChanges(
+				"UPDATE accounts SET provider = 'tokenharbor' WHERE id = ?",
+				[id],
+			);
+		}
+		backfillWork.recordChanged("accounts", promotedTokenHarbor);
+		if (promotedTokenHarbor > 0) {
+			log.info(
+				`Promoted ${promotedTokenHarbor} TokenHarbor account(s) to the tokenharbor provider`,
+			);
+		}
+	} catch (error) {
+		log.warn(
+			`Error promoting TokenHarbor accounts: ${(error as Error).message}`,
+		);
+	}
+
+	// One-time correction for counters inflated by the duplicate
+	// `updateAccountUsage` call (see the SQLite migration of the same id).
+	// Complete-rows accounts get the exact retained count; older accounts lose
+	// only the one increment's worth of provable double counting. A
+	// `request_count` below `total_requests` is a `--reset-stats` marker and is
+	// preserved.
+	//
+	// The claim and the UPDATE are ONE statement so they commit or roll back
+	// together. `adapter.transaction()` cannot provide that — it runs statements
+	// on pool connections (see the unique-index migration note below).
+	await adapter.unsafe(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			id TEXT PRIMARY KEY,
+			applied_at BIGINT NOT NULL
+		)
+	`);
+	const recount = await adapter.get<{ claimed: number; corrected: number }>(
+		`WITH claim AS (
+			INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)
+			ON CONFLICT (id) DO NOTHING
+			RETURNING id
+		), corrected AS (
+			UPDATE accounts
+			SET request_count = CASE
+					WHEN accounts.request_count < accounts.total_requests THEN accounts.request_count
+					WHEN c.oldest_row <= accounts.created_at + 86400000 THEN c.retained
+					ELSE GREATEST(accounts.request_count - c.retained, 0)
+				END,
+				total_requests = CASE
+					WHEN c.oldest_row <= accounts.created_at + 86400000 THEN c.retained
+					ELSE GREATEST(accounts.total_requests - c.retained, 0)
+				END
+			FROM (
+				SELECT account_used AS account_id,
+					COUNT(*) AS retained,
+					MIN(timestamp) AS oldest_row
+				FROM requests
+				WHERE account_used IS NOT NULL
+				GROUP BY account_used
+			) c
+			WHERE c.account_id = accounts.id
+				AND EXISTS (SELECT 1 FROM claim)
+				AND (accounts.request_count >= 1.5 * c.retained
+					OR accounts.total_requests >= 1.5 * c.retained)
+			RETURNING 1
+		)
+		SELECT (SELECT COUNT(*) FROM claim)::int AS claimed,
+			(SELECT COUNT(*) FROM corrected)::int AS corrected`,
+		[RECOUNT_ACCOUNT_REQUESTS_V1, Date.now()],
+	);
+	if (recount?.claimed) {
+		log.info(
+			`Applied ${RECOUNT_ACCOUNT_REQUESTS_V1}: corrected ${recount.corrected} account request counter(s)`,
+		);
 	}
 
 	await migrateApiKeyLimitsPg(adapter);

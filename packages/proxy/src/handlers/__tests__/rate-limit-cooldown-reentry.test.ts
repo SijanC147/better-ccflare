@@ -79,7 +79,10 @@ function makeCtx() {
 			},
 		},
 		asyncWriter: {
-			enqueue: (job: () => void | Promise<void>) => void job(),
+			enqueue: (job: () => void | Promise<void>) => {
+				void job();
+				return true;
+			},
 		},
 	});
 	return { ctx, calls };

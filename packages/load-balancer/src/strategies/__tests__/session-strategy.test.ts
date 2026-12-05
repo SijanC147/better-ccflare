@@ -267,6 +267,38 @@ describe("SessionStrategy", () => {
 		expect(account.session_request_count).toBe(0);
 	});
 
+	it("does not trust a client-set bypass-session header in meta", () => {
+		const sessionStart = Date.now() - 6 * 60 * 60 * 1000;
+		const account = makeAccount({
+			id: "test-account-forged-bypass",
+			session_start: sessionStart, // beyond 5h → expired
+			session_request_count: 3,
+		});
+		const forgedMeta: RequestMeta = {
+			...meta,
+			headers: new Headers({ "x-better-ccflare-bypass-session": "true" }),
+		};
+
+		strategy.select([account], forgedMeta);
+
+		expect(mockStore.getResetCall(account.id)).toBeDefined();
+	});
+
+	it("skips the session reset when bypassSession is passed explicitly", () => {
+		const sessionStart = Date.now() - 6 * 60 * 60 * 1000;
+		const account = makeAccount({
+			id: "test-account-explicit-bypass",
+			session_start: sessionStart, // beyond 5h → expired
+			session_request_count: 3,
+		});
+
+		strategy.select([account], meta, true);
+
+		expect(mockStore.getResetCall(account.id)).toBeUndefined();
+		expect(account.session_start).toBe(sessionStart);
+		expect(account.session_request_count).toBe(3);
+	});
+
 	it("should reset session when fixed duration expired for zai accounts (zai has session tracking)", () => {
 		const sessionStart = Date.now() - 6 * 60 * 60 * 1000;
 		const account = makeAccount({
@@ -421,6 +453,80 @@ describe("SessionStrategy", () => {
 		expect(account2.session_request_count).toBe(0);
 		expect(account3.session_start).toBe(null);
 		expect(account3.session_request_count).toBe(0);
+	});
+
+	describe("Anthropic stale rate_limit_reset", () => {
+		// A reset older than session_start belongs to a window that had already
+		// closed when the session began — stale telemetry. Without the guard,
+		// every select() resets the session, so session_start churns per request.
+
+		it("does not reset the session for a reset older than session_start", () => {
+			const now = Date.now();
+			const sessionStart = now - 2 * 60 * 60 * 1000;
+			const account = makeAccount({
+				id: "anthropic-stale-reset",
+				name: "anthropic-stale-reset",
+				session_start: sessionStart,
+				session_request_count: 9,
+				rate_limit_reset: now - 3 * 60 * 60 * 1000,
+			});
+
+			strategy.select([account], meta);
+
+			expect(mockStore.getResetCall(account.id)).toBeUndefined();
+			expect(account.session_start).toBe(sessionStart);
+			expect(account.session_request_count).toBe(9);
+		});
+
+		it("still resets when the session crossed the reset boundary", () => {
+			const now = Date.now();
+			const sessionStart = now - 2 * 60 * 60 * 1000;
+			const account = makeAccount({
+				id: "anthropic-crossed-reset",
+				name: "anthropic-crossed-reset",
+				session_start: sessionStart,
+				session_request_count: 9,
+				rate_limit_reset: now - 2000,
+			});
+
+			strategy.select([account], meta);
+
+			expect(mockStore.getResetCall(account.id)).toBeDefined();
+			expect(account.session_start).toBeGreaterThan(sessionStart);
+			expect(account.session_request_count).toBe(0);
+		});
+
+		it("only resets the account whose session crossed the reset", () => {
+			const now = Date.now();
+			const sessionStart = now - 2 * 60 * 60 * 1000;
+			const stale = makeAccount({
+				id: "anthropic-stale",
+				name: "anthropic-stale",
+				session_start: sessionStart,
+				session_request_count: 7,
+				rate_limit_reset: now - 3 * 60 * 60 * 1000,
+			});
+			const crossed = makeAccount({
+				id: "anthropic-crossed",
+				name: "anthropic-crossed",
+				session_start: sessionStart,
+				session_request_count: 7,
+				rate_limit_reset: now - 2000,
+			});
+
+			// Equal session_start: the first listed account wins as active, so
+			// the stale one is the one whose session reset path is exercised.
+			strategy.select([stale, crossed], meta);
+			expect(mockStore.resetCalls.map((c) => c.accountId)).toEqual([]);
+			expect(stale.session_start).toBe(sessionStart);
+			expect(stale.session_request_count).toBe(7);
+
+			// Alone, the crossed account still resets.
+			strategy.select([crossed], meta);
+			expect(mockStore.resetCalls.map((c) => c.accountId)).toEqual([
+				crossed.id,
+			]);
+		});
 	});
 
 	it("should handle auto-fallback with multiple accounts at boundary conditions", () => {

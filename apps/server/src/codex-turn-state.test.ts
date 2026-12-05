@@ -214,7 +214,7 @@ function makeCtx(): ProxyContext {
 			// old literal took; undefined keeps it.
 			observeRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

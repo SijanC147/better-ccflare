@@ -4,7 +4,7 @@ import type { Account, HealthResponse } from "@better-ccflare/types";
 import { createHealthHandler } from "../health";
 
 describe("health runtime payload", () => {
-	it("returns unhealthy status when no routable accounts and no recovery time", async () => {
+	it("returns degraded (200) when all accounts are paused, not a dead container", async () => {
 		const db = {
 			getAllAccounts: async () => [
 				{ name: "paused1", paused: true, rate_limited_until: null },
@@ -21,8 +21,8 @@ describe("health runtime payload", () => {
 		const response = await handler(url);
 		const body = (await response.json()) as Record<string, unknown>;
 
-		expect(response.status).toBe(503);
-		expect(body.status).toBe("unhealthy");
+		expect(response.status).toBe(200);
+		expect(body.status).toBe("degraded");
 		expect(body.accounts).toBe(2);
 	});
 
@@ -689,7 +689,7 @@ describe("computeHealthStatus three-state logic", () => {
 		expect(status).toBe("unhealthy");
 	});
 
-	it("returns unhealthy when routable is 0 with no recovery time", async () => {
+	it("returns degraded when routable is 0 with no recovery time", async () => {
 		const { computeHealthStatus } = await import("../health");
 		const pool = {
 			configured: 2,
@@ -701,7 +701,7 @@ describe("computeHealthStatus three-state logic", () => {
 		};
 
 		const status = computeHealthStatus(true, pool);
-		expect(status).toBe("unhealthy");
+		expect(status).toBe("degraded");
 	});
 });
 
@@ -722,7 +722,7 @@ describe("HTTP status codes", () => {
 		expect(response.status).toBe(200);
 	});
 
-	it("returns 503 when degraded (no routable, has recovery time)", async () => {
+	it("returns 200 when degraded (no routable, has recovery time)", async () => {
 		const db = {
 			getAllAccounts: async () => [
 				{
@@ -741,22 +741,34 @@ describe("HTTP status codes", () => {
 		)(new URL("http://localhost/health"));
 		const body = (await response.json()) as Record<string, unknown>;
 		expect(body.status).toBe("degraded");
-		expect(response.status).toBe(503);
+		expect(response.status).toBe(200);
 	});
 
-	it("returns 503 when unhealthy", async () => {
+	it("returns 503 when unhealthy (broken runtime)", async () => {
 		const db = {
 			getAllAccounts: async () => [
-				{ name: "acc1", paused: true, rate_limited_until: null },
+				{ name: "acc1", paused: false, rate_limited_until: null },
 			],
 		} as unknown as import("@better-ccflare/database").DatabaseOperations;
 		const config = {
 			getStrategy: () => "session",
 		} as unknown as import("@better-ccflare/config").Config;
-		const response = await createHealthHandler(
-			db,
-			config,
-		)(new URL("http://localhost/health"));
+		const response = await createHealthHandler(db, config, () => ({
+			healthy: false,
+			failureCount: 1,
+			recentDrops: 0,
+			queuedJobs: 0,
+			metadataQueuedJobs: 0,
+			payloadQueuedJobs: 0,
+			payloadBytesPending: 0,
+			oldestMetadataAgeMs: 0,
+			oldestPayloadAgeMs: 0,
+			metadataDropped: 0,
+			payloadDropped: 0,
+			payloadDroppedBytes: 0,
+		}))(new URL("http://localhost/health"));
+		const body = (await response.json()) as Record<string, unknown>;
+		expect(body.status).toBe("unhealthy");
 		expect(response.status).toBe(503);
 	});
 

@@ -117,7 +117,7 @@ function makeCtx(opts: {
 			listCombos: mock(async () => opts.combos ?? [COMBO]),
 			getComboSlots: mock(async () => opts.slots ?? []),
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: {
 			getCombosEnabled: () => opts.combosEnabled ?? true,
 			// Required on Config: each returns its read site's fallback, so the default branch runs.

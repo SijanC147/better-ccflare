@@ -143,8 +143,9 @@ function makeContext(
 		},
 		provider: new AnthropicProvider(),
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 	});

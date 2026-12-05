@@ -209,7 +209,10 @@ export class APIRouter {
 		string,
 		(req: Request, url: URL) => Response | Promise<Response>
 	>;
-	private authService: AuthService;
+	/** One AuthService per process: the proxy fallback in server.ts reuses this
+	 * instance, so a request that falls through is authenticated (and its API
+	 * key usage stamped) once (#578). */
+	readonly authService: AuthService;
 	private qwenStatusHandler: (sessionId: string) => Response;
 	private codexStatusHandler: (sessionId: string) => Response;
 	private codebuddyStatusHandler: (sessionId: string) => Response;
@@ -299,7 +302,9 @@ export class APIRouter {
 			// account has no listing stays null, exactly as before.
 			(provider, ts, accountId, model) =>
 				getPeakHoursState(provider, ts) ??
-				(accountId ? getTokenHarborPeakState(accountId, model, ts) : null),
+				(accountId
+					? getTokenHarborPeakState(accountId, model, ts, false)
+					: null),
 		);
 		const requestsDetailHandler = createRequestsDetailHandler(dbOps);
 		const configHandlers = createConfigHandlers(
@@ -528,7 +533,21 @@ export class APIRouter {
 					max: 1000,
 					integer: true,
 				}) || 50;
-			return requestsSummaryHandler(limit);
+			// Date bounds and offset are soft-validated: an unparseable value is
+			// ignored rather than 400ing the list (the dashboard sends raw input).
+			const epochMs = (raw: string | null): number | undefined => {
+				const n = Number(raw ?? "");
+				return raw !== null && raw !== "" && Number.isInteger(n)
+					? n
+					: undefined;
+			};
+			const offset = Number(url.searchParams.get("offset") ?? "0");
+			return requestsSummaryHandler(
+				limit,
+				epochMs(url.searchParams.get("from")),
+				epochMs(url.searchParams.get("to")),
+				Number.isInteger(offset) && offset > 0 ? offset : 0,
+			);
 		});
 		this.handlers.set("GET:/api/requests/detail", (_req, url) => {
 			const limitParam = url.searchParams.get("limit");

@@ -138,16 +138,18 @@ describe("/api/health — circuit block", () => {
 		});
 	});
 
-	it("reports the breaker even when the pool itself is unhealthy", async () => {
-		// A paused pool makes the endpoint 503. The circuit block must survive
-		// that path, because "are we down because of us or because of them?" is
-		// exactly the question asked when the endpoint is not 200.
+	it("reports the breaker even when the pool cannot route", async () => {
+		// A paused pool reports `degraded`. Upstream e55662e6 made `/health`
+		// liveness-only, so it answers 200; only a broken runtime or an empty
+		// account list answers 503. The circuit block must survive the degraded
+		// path, because "are we down because of us or because of them?" is
+		// exactly the question asked when the pool cannot route.
 		const { response, body } = await bodyOf(openCircuit(), [
 			{ id: "a1", name: "a1", provider: "anthropic", paused: true },
 		]);
 
-		expect(response.status).toBe(503);
-		expect(body.status).toBe("unhealthy");
+		expect(response.status).toBe(200);
+		expect(body.status).toBe("degraded");
 		expect(body.circuit?.providers[0]?.wideOpen).toBe(true);
 	});
 });

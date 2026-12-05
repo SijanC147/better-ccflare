@@ -384,6 +384,14 @@ export function createSlotUpdateHandler(dbOps: DatabaseOperations) {
 				min_reset_remaining_ms,
 			} = body;
 
+			// updateComboSlot resolves the slot globally, so the combo id in the
+			// URL must be checked here or a slot from another combo is accepted.
+			const slots = await dbOps.getComboSlots(comboId);
+			const slot = slots.find((s) => s.id === slotId);
+			if (!slot) {
+				return errorResponse(NotFound("Combo slot not found"));
+			}
+
 			const fields: Partial<{
 				model: string;
 				enabled: boolean;
@@ -401,24 +409,13 @@ export function createSlotUpdateHandler(dbOps: DatabaseOperations) {
 				// Same rule as the POST, now for whoever clears a slot that already
 				// exists: without it, the validation could be bypassed in two steps.
 				if (fields.model.length === 0) {
-					const slots = await dbOps.getComboSlots(comboId);
-					const slot = slots.find((s) => s.id === slotId);
-					// A slot id that this combo does not own must not silently skip
-					// the check: updateComboSlot resolves the slot globally, so a
-					// mismatched combo id in the path would let an incompatible slot
-					// become passthrough.
-					if (!slot) {
-						return errorResponse(NotFound("Combo slot not found"));
-					}
-					{
-						const account = await dbOps.getAccount(slot.account_id);
-						if (account && !allowsClientModel(account.provider)) {
-							return errorResponse(
-								BadRequest(
-									`model is required for provider "${account.provider}": only accounts that serve Claude model ids can forward the client model unchanged`,
-								),
-							);
-						}
+					const account = await dbOps.getAccount(slot.account_id);
+					if (account && !allowsClientModel(account.provider)) {
+						return errorResponse(
+							BadRequest(
+								`model is required for provider "${account.provider}": only accounts that serve Claude model ids can forward the client model unchanged`,
+							),
+						);
 					}
 				}
 			}
@@ -475,16 +472,6 @@ export function createSlotUpdateHandler(dbOps: DatabaseOperations) {
 				fields.min_reset_remaining_ms = min_reset_remaining_ms;
 			}
 
-			// Scope the update to the combo declared on the path so stale UI state
-			// or scripted calls (PUT /api/combos/A/slots/<slot-from-B>) can't
-			// mutate slots that belong to a different combo (Codex P2).
-			const slotsForCombo = await dbOps.getComboSlots(comboId);
-			if (!slotsForCombo.some((s) => s.id === slotId)) {
-				return errorResponse(
-					BadRequest(`Slot ${slotId} does not belong to combo ${comboId}`),
-				);
-			}
-
 			let updatedSlot: Awaited<ReturnType<typeof dbOps.updateComboSlot>>;
 			try {
 				updatedSlot = await dbOps.updateComboSlot(slotId, fields);
@@ -526,9 +513,10 @@ export function createSlotUpdateHandler(dbOps: DatabaseOperations) {
 export function createSlotRemoveHandler(dbOps: DatabaseOperations) {
 	return async (comboId: string, slotId: string): Promise<Response> => {
 		try {
-			// Same scoping defense as the update handler: never delete a slot
+			// removeComboSlot resolves the slot globally, so never delete a slot
 			// that belongs to a different combo, even if the slotId looks valid
-			// (Codex P2).
+			// (Codex P2). The update handler answers this case 404 since the
+			// upstream scoping fix; a DELETE stays 400, the fork's rule.
 			const slotsForCombo = await dbOps.getComboSlots(comboId);
 			if (!slotsForCombo.some((s) => s.id === slotId)) {
 				return errorResponse(
