@@ -63,7 +63,8 @@ describe("peakHoursPauseTitle", () => {
 			provider: "tokenharbor",
 			peakPricedModels: ["deepseek-v4-pro"],
 		});
-		expect(title).toContain("Skip this account for");
+		// The fork's #326 ordering wording: peak models go later, not skipped.
+		expect(title).toContain("Try this account for");
 		expect(title).toContain("deepseek-v4-pro");
 		expect(title).not.toContain("pause this account");
 	});

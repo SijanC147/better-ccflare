@@ -96,6 +96,18 @@ export function migrateFromCcflare(): boolean {
 	if (legacyKind === "absent") {
 		return false;
 	}
+	// VACUUM INTO opens the legacy database through SQLite, which opens its
+	// -wal and -shm itself. A FIFO there blocks that open forever, so a
+	// sidecar that exists and is not a regular file refuses the migration
+	// before anything is opened. The legacy files are left as they are.
+	for (const sidecar of [`${legacyDbPath}-wal`, `${legacyDbPath}-shm`]) {
+		if (classifyLegacyPath(sidecar) === "other") {
+			console.error(
+				`⚠️  The legacy database sidecar ${sidecar} is not a regular file, so ${legacyDbPath} was not migrated.`,
+			);
+			return false;
+		}
+	}
 
 	try {
 		// Ensure target directory exists

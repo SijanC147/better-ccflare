@@ -68,6 +68,8 @@ upstream's `version` not adopted. Bun stays 1.4.4 and biome 2.4.10 (upstream mov
   alert setters are adopted. Upstream's `corrupt-config.test.ts` is rewritten to the fork's contract.
 - Migrations: `oauth_sessions.account_id` added to SQLite and PostgreSQL; the fork's combo-slot columns kept.
 - `migrate-from-ccflare.ts`: upstream's snapshot plus the fork's FIFO guard and `restrictDbFiles`.
+  A `-wal` or `-shm` sidecar that is not a regular file now refuses the migration before SQLite opens the
+  legacy database, because SQLite opens the sidecars itself and a FIFO there would block it.
 - Tests: every fork mock of `asyncWriter.enqueue` returns `true` for the new boolean contract.
 - Combo slots: a PUT through the wrong combo now answers 404 (upstream); a DELETE through the wrong combo stays
   400 (fork), and upstream's `combo-slot-combo-scoping.test.ts` is adapted to that.

@@ -27,7 +27,7 @@ const secret = config.getServerLocalControlSecret();
 const dbOps = {
 	countActiveApiKeys: async () => 1,
 	getActiveApiKeys: async () => [],
-	updateApiKeyUsage: () => {},
+	updateApiKeyUsage: async () => {},
 } as unknown as DatabaseOperations;
 const auth = new AuthService(dbOps, undefined, secret);
 
