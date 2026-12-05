@@ -117,3 +117,16 @@ function parseIpv6(input: string): number[] | null {
 	for (const word of words) bytes.push(word >> 8, word & 0xff);
 	return bytes;
 }
+
+/**
+ * Headers cloudflared adds to every request it relays. cloudflared connects to
+ * the origin from 127.0.0.1, so a tunnelled request has a loopback socket peer
+ * and would pass `isDebugAccessAllowed`. Their presence refuses debug access.
+ * A local client can forge them only to refuse itself, never to gain access,
+ * so reading them cannot widen the gate.
+ */
+const TUNNEL_HEADERS = ["cf-connecting-ip", "cf-ray", "cdn-loop"] as const;
+
+export function isTunnelledRequest(req: { headers: Headers }): boolean {
+	return TUNNEL_HEADERS.some((name) => req.headers.has(name));
+}

@@ -1279,6 +1279,10 @@ describe("startServer() wiring guards", () => {
 		expect(body).toMatch(/url\.pathname\.startsWith\("\/api\/debug\/"\)/);
 		expect(body).toMatch(/requestIP\s*\(\s*req\s*\)/);
 		expect(body).toMatch(/isDebugAccessAllowed\s*\(/);
+		// The Cloudflare tunnel arrives from loopback; its headers refuse.
+		expect(body).toMatch(
+			/isTunnelledRequest\s*\(\s*req\s*\)\s*\|\|\s*!isDebugAccessAllowed/,
+		);
 		expect(body).toMatch(/CCFLARE_DEBUG_ALLOW_LAN/);
 		// The check must precede the API router and the proxy fallback.
 		const guardIdx = body.indexOf("isDebugAccessAllowed");

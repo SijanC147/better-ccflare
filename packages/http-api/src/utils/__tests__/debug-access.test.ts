@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { isDebugAccessAllowed } from "../debug-access";
+import { isDebugAccessAllowed, isTunnelledRequest } from "../debug-access";
 
 describe("isDebugAccessAllowed", () => {
 	describe("loopback is always allowed", () => {
@@ -72,5 +72,26 @@ describe("isDebugAccessAllowed", () => {
 				expect(isDebugAccessAllowed(address, true)).toBe(false);
 			});
 		}
+	});
+});
+
+describe("isTunnelledRequest", () => {
+	for (const name of ["cf-connecting-ip", "CF-Ray", "cdn-loop"]) {
+		it(`refuses a request carrying ${name}`, () => {
+			expect(
+				isTunnelledRequest({ headers: new Headers({ [name]: "x" }) }),
+			).toBe(true);
+		});
+	}
+
+	it("does not treat a plain local request as tunnelled", () => {
+		expect(
+			isTunnelledRequest({
+				headers: new Headers({
+					host: "localhost:8080",
+					"x-forwarded-for": "1.2.3.4",
+				}),
+			}),
+		).toBe(false);
 	});
 });

@@ -85,7 +85,8 @@ upstream's `version` not adopted. Bun stays 1.4.4 and biome 2.4.10 (upstream mov
 - A client's bare `x-better-ccflare-bypass-session` header no longer bypasses session stickiness; only the probe
   secret does. The bypass, account-id and skip-cache headers are not forwarded upstream.
 - A forced account whose provider is excluded for the request gets 503 `provider_excluded`.
-- Debug endpoints answer only loopback callers.
+- Debug endpoints answer only loopback callers. A request carrying a Cloudflare tunnel header (`cf-connecting-ip`,
+  `cf-ray`, `cdn-loop`) is refused too, because cloudflared connects from loopback (fork addition).
 - Account request counters count each request once; first boot rewrites existing counters once.
 - First boot moves TokenHarbor accounts to provider `tokenharbor`. Neither boot rewrite was rehearsed against a
   copy of the live database.

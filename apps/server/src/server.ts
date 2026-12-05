@@ -47,6 +47,7 @@ import {
 	getServiceStatusService,
 	initServiceStatusRefresh,
 	isDebugAccessAllowed,
+	isTunnelledRequest,
 	loadClaudeCodeEndpointState,
 } from "@better-ccflare/http-api";
 import {
@@ -2117,13 +2118,16 @@ export default async function startServer(options?: {
 				// Debug endpoints expose heap snapshots (which contain secrets), so
 				// restrict them to the socket peer being localhost. Checked here,
 				// before auth/SPA handling, so every /api/debug path is covered.
-				// Client-supplied forwarding headers are deliberately ignored.
+				// Client-supplied forwarding headers never grant access. The
+				// Cloudflare tunnel connects from loopback, so its headers refuse:
+				// a forged one can only deny the sender itself.
 				if (
 					url.pathname === "/api/debug" ||
 					url.pathname.startsWith("/api/debug/")
 				) {
 					const address = serverInstance?.requestIP(req)?.address ?? null;
 					if (
+						isTunnelledRequest(req) ||
 						!isDebugAccessAllowed(
 							address,
 							process.env.CCFLARE_DEBUG_ALLOW_LAN === "1",
