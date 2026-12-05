@@ -139,8 +139,9 @@ function makeContext(
 			...({ parseRateLimitFromBody } as object),
 		},
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 		config: { getStorePayloads: () => true },

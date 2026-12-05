@@ -93,7 +93,7 @@ function makeCtx(opts: {
 			getAllAccounts: mock(async () => opts.accounts),
 			getActiveComboForFamily,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: {
 			getForceAccountModel: () => opts.forceAccountModel,
 			getCombosEnabled: () => true,

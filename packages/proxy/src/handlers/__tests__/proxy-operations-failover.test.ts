@@ -130,7 +130,7 @@ function makeImageRequestBody(model = "claude-sonnet-4-5") {
 }
 
 function makeContext(
-	asyncWriter: Partial<AsyncDbWriter> = { enqueue: mock(() => {}) },
+	asyncWriter: Partial<AsyncDbWriter> = { enqueue: mock(() => true) },
 ): ProxyContext {
 	return makeProxyContext({
 		dbOps: {
@@ -604,8 +604,9 @@ describe("proxyWithAccount — image-input rejection failover", () => {
 
 function makeProxyContextWithAsyncExec(): ProxyContext {
 	return makeContext({
-		enqueue: mock(async (job: () => void | Promise<void>) => {
-			await job();
+		enqueue: mock((job: () => void | Promise<void>) => {
+			void job();
+			return true;
 		}),
 	});
 }

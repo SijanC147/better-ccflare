@@ -136,6 +136,7 @@ function makeCtx(opts: {
 		asyncWriter: {
 			enqueue: (job: () => void | Promise<void>) => {
 				void job();
+				return true;
 			},
 		},
 	});

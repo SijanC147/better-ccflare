@@ -54,6 +54,7 @@ export interface AddAccountOptionsWithAdapter {
 		| "anthropic-compatible"
 		| "openai-compatible"
 		| "nanogpt"
+		| "tokenharbor"
 		| "vertex-ai"
 		| "bedrock"
 		| "kilo"
@@ -94,6 +95,7 @@ export interface AccountListItemWithMode extends AccountListItem {
 		| "anthropic-compatible"
 		| "openai-compatible"
 		| "nanogpt"
+		| "tokenharbor"
 		| "vertex-ai"
 		| "bedrock"
 		| "kilo"
@@ -1405,6 +1407,7 @@ export async function addAccount(
 			{ label: "DeepSeek account (API key)", value: "deepseek" },
 			{ label: "Sail Research account (API key)", value: "sailresearch" },
 			{ label: "OpenCode Go account (API key)", value: "opencode-go" },
+			{ label: "TokenHarbor account (API key)", value: "tokenharbor" },
 			{ label: "Kilo Gateway (API key)", value: "kilo" },
 			{ label: "OpenRouter (API key)", value: "openrouter" },
 			{
@@ -1665,6 +1668,31 @@ export async function addAccount(
 		await createOpencodeGoAccount(dbOps, name, apiKey, providedPriority || 0);
 		console.log(`\nAccount '${name}' added successfully!`);
 		console.log("Type: OpenCode Go (API key)");
+	} else if (mode === "tokenharbor") {
+		// TokenHarbor shares the anthropic-compatible transport, with its own
+		// provider id so usage polling and peak pricing are enabled.
+		const apiKey = await adapter.input("\nEnter your TokenHarbor API key: ");
+		const endpoint = customEndpoint || "https://tokenharbor.ai";
+		// Same model-mapping prompt as anthropic-compatible; TokenHarbor serves
+		// the same transport and needs its own remaps.
+		const finalModelMappings = await promptModelMappings(
+			adapter,
+			modelMappings,
+		);
+
+		await createAnthropicCompatibleAccount(
+			dbOps,
+			name,
+			apiKey,
+			providedPriority || 0,
+			endpoint,
+			finalModelMappings,
+			null,
+			"tokenharbor",
+		);
+		console.log(`\nAccount '${name}' added successfully!`);
+		console.log("Type: TokenHarbor (API key)");
+		console.log(`Endpoint: ${endpoint}`);
 	} else if (mode === "nanogpt") {
 		// Handle NanoGPT accounts with API keys
 		const apiKey = await adapter.input("\nEnter your NanoGPT API key: ");
@@ -2149,6 +2177,7 @@ export async function getAccountsList(
 					account.provider === "deepseek" ||
 					account.provider === "sailresearch" ||
 					account.provider === "opencode-go" ||
+					account.provider === "tokenharbor" ||
 					account.provider === "anthropic-compatible" ||
 					account.provider === "bedrock" ||
 					account.provider === "openrouter" ||
@@ -2960,6 +2989,20 @@ async function reauthenticateXaiAccount(
 }
 
 /**
+ * Providers whose OAuth flow can be re-run by `--reauthenticate`.
+ * Console accounts use the same Anthropic flow; `mode` is chosen by `api_key`.
+ */
+export function isReauthSupportedProvider(provider: string): boolean {
+	return (
+		provider === "anthropic" ||
+		provider === "claude-console-api" ||
+		provider === "qwen" ||
+		provider === "xai" ||
+		provider === "codebuddy"
+	);
+}
+
+/**
  * Re-authenticate an account by name (preserves all metadata)
  * This performs soft re-authentication: only updates OAuth tokens, keeps all other data
  */
@@ -2990,15 +3033,10 @@ export async function reauthenticateAccount(
 	}
 
 	// Check if account supports OAuth re-authentication
-	if (
-		account.provider !== "anthropic" &&
-		account.provider !== "qwen" &&
-		account.provider !== "xai" &&
-		account.provider !== "codebuddy"
-	) {
+	if (!isReauthSupportedProvider(account.provider)) {
 		return {
 			success: false,
-			message: `Account '${name}' (${account.provider}) does not support OAuth re-authentication. Only Anthropic, Qwen, xAI, and CodeBuddy accounts can be re-authenticated.`,
+			message: `Account '${name}' (${account.provider}) does not support OAuth re-authentication. Only Anthropic (including Console), Qwen, xAI, and CodeBuddy accounts can be re-authenticated.`,
 		};
 	}
 

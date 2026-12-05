@@ -204,7 +204,7 @@ describe("family combo slot thresholds survive the repository read", () => {
 				getForceAccountModel: () => false,
 			},
 			provider: { name: "anthropic" },
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 		});
 	}
 

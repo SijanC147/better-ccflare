@@ -111,7 +111,7 @@ function makeCtx(
 			getAllAccounts: mock(async () => accounts),
 			getActiveComboForFamily: mock(async () => opts.activeCombo ?? null),
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: {
 			// Required on Config: each returns its read site's fallback, so the default branch runs.
 			getCombosEnabled: () => true,

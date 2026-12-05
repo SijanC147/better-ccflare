@@ -182,7 +182,7 @@ function makeContext(): ProxyContext {
 			canHandle: () => true,
 			observeRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

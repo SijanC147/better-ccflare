@@ -254,6 +254,7 @@ function makeCodexCtx() {
 		asyncWriter: {
 			enqueue: (job: () => void | Promise<void>) => {
 				jobs.push(job);
+				return true;
 			},
 		},
 	});

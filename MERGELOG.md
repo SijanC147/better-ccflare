@@ -5,12 +5,13 @@ fork from **tombii/better-ccflare**. Maintained by the `/sync-upstream` slash co
 Newest entries first. Do not hand-edit the `last-sync-sha` marker — `/sync-upstream`
 owns it for idempotency.
 
-<!-- last-sync-sha: 132fd644d623accedac82b40120ed23672299443 -->
+<!-- last-sync-sha: a79c0104897c4f860077b038ce9b5a34a42bd11a -->
 
 ## Sync History
 
 | Date | Upstream Branch | SHA Range | Commits | Conflicts | Strategy | Verification | PR |
 |------|-----------------|-----------|---------|-----------|----------|--------------|----|
+| 2026-12-05 | main | `132fd644..a79c0104` | 74 (61 non-merge) | 53 files (47 UU, 6 modify/delete) | merge --no-ff | see the entry below | see the PR for SB23-17121 |
 | 2026-11-23 | main | `9c444e45..132fd644` | 5 (non-merge) | 4 files (all UU) | merge --no-ff | see the entry below | see the PR for SB23-13649 |
 | 2026-11-18 | main | `55e69473..9c444e45` | 111 (non-merge) | 68 files (66 UU, 2 DU) | merge --no-ff | see the entry below | see the PR for SB23-12667 |
 | 2026-11-08 | main | `15cff50e..55e69473` | 124 (95 non-merge) | 20 files (all UU) | merge --no-ff | see the entry below | see the PR for SB23-11280 |
@@ -28,6 +29,73 @@ owns it for idempotency.
 ---
 
 <!-- New sync entries are appended below this line, newest first. -->
+
+## 2026-12-05: `132fd644..a79c0104` (61 upstream commits)
+
+**Strategy:** `merge --no-ff` by hand (lane BTCF-17121, SB23-17121), following `docs/upstream-sync.md`.
+**Conflicts:** 53 paths, 6 of them modify/delete. Hextap files untouched. Manifests kept at the fork's 3.50.0;
+upstream's `version` not adopted. Bun stays 1.4.4 and biome 2.4.10 (upstream moved to Bun 1.4.5 and biome 2.6.9).
+
+### Upstream features arriving
+
+- **Security**: the probe secret is required for every session bypass (`8cabb030`, `2a81a63c`, `8ba5be4f`);
+  internal routing headers are stripped before forwarding (`ac536bcd`); a forced account whose provider is
+  excluded is refused with 503 `provider_excluded` (`26f4f39c`); debug endpoints answer only loopback
+  (`ef18b2de`); reauth-needed no longer returns credentials (`9b26c924`); client credentials are stripped for
+  openai-compatible upstreams (`023d8bab`); reauth sessions are bound to `oauth_sessions.account_id` (`300aeddf`).
+- **Counters**: each proxied request counts once in account usage (`753fba61`), and migration
+  `recount_account_requests_v1` corrects existing double-counted counters once on first boot (`c2fe094c`).
+- **TokenHarbor** becomes its own provider with usage polling and peak-pricing grace (`9297fdb1`, `9227cd2a`);
+  existing TokenHarbor accounts are moved to provider `tokenharbor` on first boot.
+- **Database**: a legacy-DB migration takes a `VACUUM INTO` snapshot (`ff3fa808`); the async writer reports
+  row and payload loss on queue overflow and `enqueue` returns a boolean (`936b0725`); combo slots survive the
+  legacy accounts rebuild (`812e7bf9`).
+- **API**: combo slot updates and deletes are scoped to the combo in the URL (`91871140`); unknown alert ids
+  answer 404; `/health` is liveness only, degraded answers 200 (`e55662e6`); non-finite alert values are refused
+  (`a64c2972`); daily-spend alerts use the configured day (`a7061306`).
+- **Streams**: in-band upstream errors surface in streamed responses (`ff526af0`); truncated upstream streams
+  report as failed (`c62fb8db`); closed content blocks reopen correctly (`bbdb6536`).
+- `output_config.effort` reaches non-Anthropic upstreams on model fallback (`eb42979d`).
+
+### Resolutions
+
+- Modify/delete kept deleted: `.bun-version`, `.github/workflows/release.yml`, `help.ts`, `token-health.ts`,
+  `runner.ts`, and upstream's own deleted Ollama transformer test.
+- `package.json` family, `biome.json`, `docker-compose.postgres.yml`, `signpath-test.yml`, `apps/cli/README.md`:
+  the fork's. `overrides.bun` reset to 1.4.4 after it auto-merged to 1.4.5. `bun.lock` regenerated at 1.4.4.
+- Config: the fork's behaviour stands. An unparseable config is left in place and saves are refused; upstream's
+  `.corrupt-<time>` rename and `writesDisabled` fields are not adopted. Upstream's finite-value guards on the
+  alert setters are adopted. Upstream's `corrupt-config.test.ts` is rewritten to the fork's contract.
+- Migrations: `oauth_sessions.account_id` added to SQLite and PostgreSQL; the fork's combo-slot columns kept.
+- `migrate-from-ccflare.ts`: upstream's snapshot plus the fork's FIFO guard and `restrictDbFiles`.
+  A `-wal` or `-shm` sidecar that is not a regular file now refuses the migration before SQLite opens the
+  legacy database, because SQLite opens the sidecars itself and a FIFO there would block it.
+- Tests: every fork mock of `asyncWriter.enqueue` returns `true` for the new boolean contract.
+- Combo slots: a PUT through the wrong combo now answers 404 (upstream); a DELETE through the wrong combo stays
+  400 (fork), and upstream's `combo-slot-combo-scoping.test.ts` is adapted to that.
+- CLI: the fork's `unknown argument:` message and nearest-flag suggestion stand; upstream's test is adapted.
+- `/health`: upstream's liveness rule is adopted, so the fork's `health-circuit.test.ts` now expects 200
+  `degraded` for a paused pool.
+- Two upstream tests were changed to pass the fork's CI gates: `own-key-page.test.tsx` (an optional call after a
+  presence assertion) and `reauth-account-id.test.ts` (a per-pid database path).
+
+### Behaviour changes
+
+- `/health` answers 200 when degraded; only a broken runtime or no accounts answers 503.
+- A client's bare `x-better-ccflare-bypass-session` header no longer bypasses session stickiness; only the probe
+  secret does. The bypass, account-id and skip-cache headers are not forwarded upstream.
+- A forced account whose provider is excluded for the request gets 503 `provider_excluded`.
+- Debug endpoints answer only loopback callers. A request carrying a Cloudflare tunnel header (`cf-connecting-ip`,
+  `cf-ray`, `cdn-loop`) is refused too, because cloudflared connects from loopback (fork addition).
+- Account request counters count each request once; first boot rewrites existing counters once.
+- First boot moves TokenHarbor accounts to provider `tokenharbor`. Neither boot rewrite was rehearsed against a
+  copy of the live database.
+
+### Not adopted
+
+- Upstream's Bun 1.4.5 and biome 2.6.9 (follow-ups). The fork's Bun pin stays 1.4.4.
+- Upstream's `.corrupt-<time>` config rename and `writesDisabled` fields.
+
 
 ## 2026-11-23: `9c444e45..132fd644` (5 upstream commits)
 

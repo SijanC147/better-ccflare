@@ -44,9 +44,10 @@ import {
 import {
 	AlertService,
 	APIRouter,
-	AuthService,
 	getServiceStatusService,
 	initServiceStatusRefresh,
+	isDebugAccessAllowed,
+	isTunnelledRequest,
 	loadClaudeCodeEndpointState,
 } from "@better-ccflare/http-api";
 import {
@@ -573,6 +574,7 @@ const API_KEY_USAGE_POLLING_PROVIDERS = [
 	"kilo",
 	"openrouter",
 	"nanogpt",
+	"tokenharbor",
 	"zai",
 	"minimax",
 	"opencode-go",
@@ -586,6 +588,7 @@ const API_KEY_USAGE_POLLING_LABELS: Record<string, string> = {
 	kilo: "Kilo Gateway",
 	openrouter: "OpenRouter",
 	nanogpt: "NanoGPT",
+	tokenharbor: "TokenHarbor",
 	zai: "Zai",
 	minimax: "Minimax",
 	"opencode-go": "OpenCode Go",
@@ -688,6 +691,9 @@ export function startApiKeyUsagePolling(
 			return true;
 
 		case "nanogpt":
+		case "tokenharbor":
+			// Both usage APIs are endpoint-relative and snapshot their windows;
+			// neither has a window reset that should clear the account session.
 			usageCache.startPolling(
 				account.id,
 				apiKeyProvider,
@@ -1807,12 +1813,10 @@ export default async function startServer(options?: {
 		localControlSecret,
 	});
 
-	// Initialize AuthService for proxy authentication
-	const authService = new AuthService(
-		dbOps,
-		internalProbeSecret,
-		localControlSecret,
-	);
+	// Proxy authentication reuses the router's AuthService — one instance per
+	// process, so a request that falls through to the proxy is authenticated
+	// and usage-stamped once (#578).
+	const authService = apiRouter.authService;
 
 	// Run startup maintenance once (cleanup only) - fire and forget
 	runStartupMaintenance(dbOps).catch((err) => {
@@ -2111,8 +2115,44 @@ export default async function startServer(options?: {
 			async fetch(req: Request) {
 				const url = new URL(req.url);
 
+				// Debug endpoints expose heap snapshots (which contain secrets), so
+				// restrict them to the socket peer being localhost. Checked here,
+				// before auth/SPA handling, so every /api/debug path is covered.
+				// Client-supplied forwarding headers never grant access. The
+				// Cloudflare tunnel connects from loopback, so its headers refuse:
+				// a forged one can only deny the sender itself.
+				if (
+					url.pathname === "/api/debug" ||
+					url.pathname.startsWith("/api/debug/")
+				) {
+					const address = serverInstance?.requestIP(req)?.address ?? null;
+					if (
+						isTunnelledRequest(req) ||
+						!isDebugAccessAllowed(
+							address,
+							process.env.CCFLARE_DEBUG_ALLOW_LAN === "1",
+						)
+					) {
+						return new Response(
+							JSON.stringify({
+								type: "error",
+								error: {
+									type: "permission_error",
+									message: "Debug endpoints are only available from localhost",
+								},
+							}),
+							{
+								status: 403,
+								headers: { "Content-Type": "application/json" },
+							},
+						);
+					}
+				}
+
 				// The gateway routing headers and the inbound marker are
 				// internal; a client's copy is dropped before any path reads it.
+				// The debug gate above reads no header, and it must see the
+				// original Request: requestIP() on a rebuilt Request is null.
 				req = dropClientGatewayHeaders(req);
 
 				// Gateway short form: `/<name>/v1/<rest>` is `/v1/gateways/<name>/<rest>`.

@@ -192,7 +192,7 @@ function makeContext(
 			prepareRequest: undefined,
 			...providerOverrides,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

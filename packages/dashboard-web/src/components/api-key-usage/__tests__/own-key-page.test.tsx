@@ -521,8 +521,11 @@ function pageHarness({
 			const query = queries.findLast((option) =>
 				option.queryKey?.includes("api-key-usage"),
 			);
-			expect(typeof query?.queryFn).toBe("function");
-			await (query?.queryFn as () => Promise<unknown>)();
+			const queryFn = query?.queryFn;
+			if (typeof queryFn !== "function") {
+				throw new Error("expected an api-key-usage query with a queryFn");
+			}
+			await (queryFn as () => Promise<unknown>)();
 		},
 		restore() {
 			for (const spy of [

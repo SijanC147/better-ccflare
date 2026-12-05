@@ -188,8 +188,9 @@ function makeCtx(): ProxyContext {
 		// design — the real parser and processResponse run.
 		provider: { name: "anthropic" },
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 		// The fallbacks account-selector.ts uses when a config omits these, so

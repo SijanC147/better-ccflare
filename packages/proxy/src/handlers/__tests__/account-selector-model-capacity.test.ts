@@ -109,7 +109,7 @@ function makeCtx(
 			getAllAccounts: mock(async () => accounts),
 			getActiveComboForFamily: mock(async () => opts.activeCombo ?? null),
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: {
 			getModelScopedCapacityRouting: () => opts.capacityRoutingMode ?? "off",
 			// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -411,7 +411,7 @@ describe("selectAccountsForRequest — model-scoped capacity filter (combo routi
 				getAllAccounts: mock(async () => [comboAcc, fallbackAcc]),
 				getActiveComboForFamily: mock(async () => combo),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -478,7 +478,7 @@ describe("selectAccountsForRequest — model-scoped capacity filter (switch off)
 					getAllAccounts: mock(async () => [acc]),
 					getActiveComboForFamily: mock(async () => null),
 				},
-				asyncWriter: { enqueue: mock(() => {}) },
+				asyncWriter: { enqueue: mock(() => true) },
 			}),
 			config: undefined,
 		} as unknown as ProxyContext;
@@ -806,7 +806,7 @@ describe("selectAccountsForRequest — cooldown-masked capacity exhaustion", () 
 				getAllAccounts: mock(async () => [exhaustedAcc, cooldownAcc]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -839,7 +839,7 @@ describe("selectAccountsForRequest — cooldown-masked capacity exhaustion", () 
 				getAllAccounts: mock(async () => [exhaustedAcc, cooldownAcc]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -878,7 +878,7 @@ describe("selectAccountsForRequest — cooldown-masked capacity exhaustion", () 
 				getAllAccounts: mock(async () => [exhaustedAcc, pausedAcc]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -918,7 +918,7 @@ describe("selectAccountsForRequest — cooldown-masked capacity exhaustion", () 
 				]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.
@@ -971,7 +971,7 @@ describe("selectAccountsForRequest — cooldown-masked sweep respects exclude-pr
 				getAllAccounts: mock(async () => [exhaustedAcc, excludedCooldownAcc]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			config: {
 				getModelScopedCapacityRouting: () => "exhausted",
 				// Required on Config: each returns its read site's fallback, so the default branch runs.

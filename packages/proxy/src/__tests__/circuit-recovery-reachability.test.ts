@@ -155,7 +155,7 @@ function makeContext(account: Account): ProxyContext {
 			}),
 			isStreamingResponse: () => false,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

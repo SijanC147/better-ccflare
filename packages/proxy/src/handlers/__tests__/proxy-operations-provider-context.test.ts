@@ -161,7 +161,7 @@ function makeContext(provider: Partial<Provider>): ProxyContext {
 			isStreamingResponse: () => false,
 			...provider,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: { getStorePayloads: () => true },
 		internalProbeSecret: "test-secret",
 	});

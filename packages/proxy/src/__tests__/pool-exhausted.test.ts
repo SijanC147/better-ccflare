@@ -131,7 +131,7 @@ function makeContext(
 			observeUpstream: undefined,
 			...providerOverrides,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 }
 

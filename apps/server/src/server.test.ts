@@ -1269,6 +1269,28 @@ describe("startServer() wiring guards", () => {
 		// silently not take effect at boot.
 		expect(body).toMatch(/API_KEY_USAGE_POLLING_PROVIDERS/);
 	});
+
+	// /api/debug/* leaks heap snapshots; the socket-peer check must live in the
+	// fetch handler itself, ahead of auth/SPA, or non-loopback callers reach the
+	// admin-key gate first and the SPA catch-all can shadow the path.
+	it("gates /api/debug/* on the socket peer inside the fetch handler", () => {
+		const body = readStartServerBody();
+		expect(body).toMatch(/url\.pathname\s*===\s*"\/api\/debug"/);
+		expect(body).toMatch(/url\.pathname\.startsWith\("\/api\/debug\/"\)/);
+		expect(body).toMatch(/requestIP\s*\(\s*req\s*\)/);
+		expect(body).toMatch(/isDebugAccessAllowed\s*\(/);
+		// The Cloudflare tunnel arrives from loopback; its headers refuse.
+		expect(body).toMatch(
+			/isTunnelledRequest\s*\(\s*req\s*\)\s*\|\|\s*!isDebugAccessAllowed/,
+		);
+		expect(body).toMatch(/CCFLARE_DEBUG_ALLOW_LAN/);
+		// The check must precede the API router and the proxy fallback.
+		const guardIdx = body.indexOf("isDebugAccessAllowed");
+		expect(guardIdx).toBeGreaterThanOrEqual(0);
+		expect(guardIdx).toBeLessThan(body.indexOf("apiRouter.handleRequest"));
+		// Client headers must never feed the decision.
+		expect(body).not.toMatch(/x-forwarded-for|x-real-ip/i);
+	});
 });
 
 describe("createRefreshBackedTokenProvider", () => {
@@ -1929,6 +1951,7 @@ describe("isApiKeyUsagePollingProvider", () => {
 		expect(isApiKeyUsagePollingProvider("nanogpt")).toBe(true);
 		expect(isApiKeyUsagePollingProvider("zai")).toBe(true);
 		expect(isApiKeyUsagePollingProvider("minimax")).toBe(true);
+		expect(isApiKeyUsagePollingProvider("tokenharbor")).toBe(true);
 	});
 
 	it("rejects refresh-backed providers and everything that is not a provider", () => {
@@ -2080,6 +2103,30 @@ describe("startApiKeyUsagePolling", () => {
 		expect(call?.[2]).toBe("nanogpt");
 		// NanoGPT's usage endpoint is relative to the account's custom endpoint.
 		expect(call?.[4]).toBe("https://nano-gpt.example/api");
+		expect(typeof call?.[8]).toBe("function");
+	});
+
+	it("passes TokenHarbor its custom endpoint and an onSnapshot but no window reset", () => {
+		const { registrar, startPolling } = makeRegistrar();
+		const result = startApiKeyUsagePolling(
+			makeAccount({
+				id: "th-1",
+				name: "tokenharbor-1",
+				provider: "tokenharbor",
+				custom_endpoint: "https://tokenharbor.ai",
+			}),
+			registrar,
+			30_000,
+			makeDbOps(),
+		);
+
+		expect(result).toBe(true);
+		const call = startPolling.mock.calls[0];
+		expect(call?.[2]).toBe("tokenharbor");
+		// TokenHarbor's usage endpoint is relative to the account's endpoint.
+		expect(call?.[4]).toBe("https://tokenharbor.ai");
+		// Both allowances share one 7-day window, so no session reset callback.
+		expect(call?.[5]).toBeUndefined();
 		expect(typeof call?.[8]).toBe("function");
 	});
 

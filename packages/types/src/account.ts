@@ -529,6 +529,24 @@ export interface MinimaxUsageData {
 	seven_day: MinimaxUsageWindow | null;
 }
 
+// Dashboard shape for TokenHarbor accounts. The Pass allowance is reported as
+// the shared seven_day window; the raw allowances ride alongside for the
+// provider-specific panel.
+export interface TokenHarborDashboardUsageData {
+	seven_day: UsageWindowData;
+	tokenharbor: {
+		plan_name: string | null;
+		on_plan: boolean;
+		plan_used_pct: number;
+		plan_exhausted: boolean;
+		used_pct: number;
+		exhausted: boolean;
+		activated: boolean;
+		resets_at: string | null;
+		models: string[];
+	};
+}
+
 // Combined usage data type that supports all providers
 export type FullUsageData =
 	| AnthropicUsageData
@@ -538,7 +556,8 @@ export type FullUsageData =
 	| OpenRouterUsageData
 	| AlibabaCodingPlanUsageData
 	| XaiUsageData
-	| MinimaxUsageData;
+	| MinimaxUsageData
+	| TokenHarborDashboardUsageData;
 
 // Database row types that match the actual database schema
 export interface AccountRow {
@@ -706,9 +725,10 @@ export interface AccountResponse {
 	nightWindowEnabled?: boolean;
 	/**
 	 * Runtime-only, server-computed peak-hours state (not persisted). `null` for
-	 * providers without a peak concept.
+	 * providers without a peak concept. `grace` is true when the peak window is
+	 * active but TokenHarbor's pre-reset allowance grace is suppressing the skip.
 	 */
-	peakHours?: { active: boolean } | null;
+	peakHours?: { active: boolean; grace?: boolean } | null;
 	usagePauseFiveHourThreshold: number | null; // Stored 5-hour percentage; null = never set
 	usagePauseWeeklyThreshold: number | null; // Stored weekly percentage; null = never set
 	usagePauseFiveHourEnabled: boolean; // Whether the 5-hour threshold is in force
@@ -775,6 +795,7 @@ export interface AccountListItem {
 		| "anthropic-compatible"
 		| "openai-compatible"
 		| "nanogpt"
+		| "tokenharbor"
 		| "vertex-ai"
 		| "bedrock"
 		| "kilo"

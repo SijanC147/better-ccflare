@@ -181,8 +181,9 @@ function makeContext(
 		// resolves to `ctx.provider`, which the server sets to Anthropic.
 		provider: new AnthropicProvider(),
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 	});

@@ -7,11 +7,18 @@ import {
 	addPerformanceIndexes,
 	dropRedundantRequestIndexes,
 } from "./performance-indexes";
+import {
+	addTokenHarborToAllowedProviders,
+	isTokenHarborCustomEndpoint,
+} from "./tokenharbor-promotion";
 
 const log = new Logger("DatabaseMigrations");
 
 const DEFAULT_BACKUP_RETENTION = 3;
 const INTEGER_RE = /^\d+$/;
+
+/** Marker id for the one-time double-counted request-counter correction. */
+const RECOUNT_ACCOUNT_REQUESTS_V1 = "recount_account_requests_v1";
 
 /**
  * Every column `runMigrations()` adds to `accounts` with `ALTER TABLE ADD
@@ -295,6 +302,7 @@ export function ensureSchema(db: Database): void {
 		CREATE TABLE IF NOT EXISTS oauth_sessions (
 			id TEXT PRIMARY KEY,
 			account_name TEXT NOT NULL,
+			account_id TEXT,
 			verifier TEXT NOT NULL,
 			mode TEXT NOT NULL,
 			custom_endpoint TEXT,
@@ -560,6 +568,14 @@ export function ensureSchema(db: Database): void {
 	// (web_search, later web_fetch). These requests never select an account,
 	// so they write no `requests` row — this is their only record.
 	createWebToolCallsTable(db);
+
+	// Applied one-time data migrations, so they run exactly once per database.
+	db.run(`
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			id TEXT PRIMARY KEY,
+			applied_at BIGINT NOT NULL
+		)
+	`);
 }
 
 /**
@@ -800,7 +816,9 @@ function collapseAccountDuplicatesPreservingState(db: Database): void {
 	//              collapse), and the 0/1 flag columns, where enabled wins.
 	//   MIN      — created_at (oldest birth) and rate_limit_remaining (the most
 	//              conservative estimate of what is left).
-	//   SUM      — lifetime/session counters, so history is preserved.
+	//   SUM      — lifetime counters, so history is preserved. session_request_count
+	//              is NOT summed: it counts one session, so the survivor takes the
+	//              count from the row owning the latest session_start.
 	//   COALESCE — survivor's own value if it has one, otherwise the freshest
 	//              non-NULL from the group. Used for credentials and for config
 	//              columns where there is no meaningful ordering.
@@ -862,7 +880,8 @@ function collapseAccountDuplicatesPreservingState(db: Database): void {
 		   created_at = (SELECT MIN(created_at) FROM accounts ${groupScope}),
 		   request_count = ${agg("SUM", "request_count")},
 		   total_requests = ${agg("SUM", "total_requests")},
-		   session_request_count = ${agg("SUM", "session_request_count")},
+		   session_request_count = (SELECT COALESCE(session_request_count, 0) FROM accounts ${groupScope}
+		                            ORDER BY COALESCE(session_start, 0) DESC, rowid ASC LIMIT 1),
 		   priority = ${agg("MAX", "priority")},
 		   consecutive_rate_limits = ${agg("MAX", "consecutive_rate_limits")},
 		   rate_limited_until = ${agg("MAX", "rate_limited_until")},
@@ -1958,6 +1977,12 @@ export function runMigrations(db: Database, dbPath?: string): void {
 			log.info("Added min_reset_remaining_ms column to combo_slots table");
 		}
 
+		// Add account_id column to oauth_sessions if it doesn't exist
+		if (!initialOauthSessionsColumnNames.includes("account_id")) {
+			db.prepare("ALTER TABLE oauth_sessions ADD COLUMN account_id TEXT").run();
+			log.info("Added account_id column to oauth_sessions table");
+		}
+
 		// Add model column if it doesn't exist
 		if (!requestsColumnNames.includes("model")) {
 			db.prepare("ALTER TABLE requests ADD COLUMN model TEXT").run();
@@ -2383,6 +2408,7 @@ export function runMigrations(db: Database, dbPath?: string): void {
 				CREATE TABLE oauth_sessions_new (
 					id TEXT PRIMARY KEY,
 					account_name TEXT NOT NULL,
+					account_id TEXT,
 					verifier TEXT NOT NULL,
 					mode TEXT NOT NULL,
 					custom_endpoint TEXT,
@@ -2393,8 +2419,8 @@ export function runMigrations(db: Database, dbPath?: string): void {
 			`).run();
 
 			db.prepare(`
-				INSERT INTO oauth_sessions_new (id, account_name, verifier, mode, custom_endpoint, priority, created_at, expires_at)
-				SELECT id, account_name, verifier, mode, custom_endpoint, priority, created_at, expires_at
+				INSERT INTO oauth_sessions_new (id, account_name, account_id, verifier, mode, custom_endpoint, priority, created_at, expires_at)
+				SELECT id, account_name, account_id, verifier, mode, custom_endpoint, priority, created_at, expires_at
 				FROM oauth_sessions
 			`).run();
 
@@ -2676,15 +2702,129 @@ export function runMigrations(db: Database, dbPath?: string): void {
 		])
 			if (!limitV2Columns.includes(column))
 				db.run(`ALTER TABLE api_keys ADD COLUMN ${column} ${type}`);
+
+		// TokenHarbor is now a first-class provider. Promote only rows whose
+		// endpoint is TokenHarbor's; other anthropic-compatible accounts are
+		// untouched, and the custom_endpoint is kept as-is. The host is checked
+		// in JS because a LIKE cannot normalise case, ports or JSON endpoints.
+		const tokenHarborCandidates = db
+			.prepare(
+				`SELECT id, custom_endpoint FROM accounts
+				 WHERE provider = 'anthropic-compatible' AND custom_endpoint IS NOT NULL`,
+			)
+			.all() as Array<{ id: string; custom_endpoint: string }>;
+		const promoteTokenHarbor = db.prepare(
+			"UPDATE accounts SET provider = 'tokenharbor' WHERE id = ?",
+		);
+		const promotedIds = tokenHarborCandidates
+			.filter((row) => isTokenHarborCustomEndpoint(row.custom_endpoint))
+			.map((row) => row.id);
+
+		// Keys that allowlisted the shared `anthropic-compatible` string would
+		// otherwise lose the accounts just promoted. NULL and [] keep their
+		// meaning (unrestricted / deny-all). Only a real promotion backfills, so
+		// an admin's later removal of "tokenharbor" survives the next boot.
+		// Backfill first: if the process dies in between, the next boot still
+		// sees the candidates and finishes the job.
+		if (promotedIds.length > 0) {
+			const apiKeys = db
+				.prepare(
+					"SELECT id, allowed_providers FROM api_keys WHERE allowed_providers IS NOT NULL",
+				)
+				.all() as Array<{ id: string; allowed_providers: string }>;
+			const updateAllowedProviders = db.prepare(
+				"UPDATE api_keys SET allowed_providers = ? WHERE id = ?",
+			);
+			for (const key of apiKeys) {
+				const updated = addTokenHarborToAllowedProviders(key.allowed_providers);
+				if (updated !== null) updateAllowedProviders.run(updated, key.id);
+			}
+		}
+
+		for (const id of promotedIds) promoteTokenHarbor.run(id);
+		if (promotedIds.length > 0) {
+			log.info(
+				`Promoted ${promotedIds.length} TokenHarbor account(s) to the tokenharbor provider`,
+			);
+		}
+
+		// `updateAccountUsage` ran twice per proxied request until commit
+		// 753fba613, so existing counters are inflated. Correct them once,
+		// guarded by a marker row. This runs inside migrationTx, so a failure
+		// rolls the marker back too and the next boot retries.
+		//
+		// Complete-rows accounts (oldest retained row at/near creation) get the
+		// exact retained count. Older accounts only lose the one increment's worth
+		// of provable double counting; pre-retention history is unknowable and is
+		// left intact. `session_request_count` self-heals within a 5h session and
+		// is deliberately untouched. `--reset-stats` zeroes `request_count` but
+		// keeps `total_requests` as the lifetime value; a `request_count` below
+		// `total_requests` is therefore a reset marker and is preserved.
+		const recountClaim = db
+			.prepare(
+				"INSERT OR IGNORE INTO schema_migrations (id, applied_at) VALUES (?, ?)",
+			)
+			.run(RECOUNT_ACCOUNT_REQUESTS_V1, Date.now());
+		if (recountClaim.changes > 0) {
+			const corrected = db
+				.prepare(`
+					UPDATE accounts
+					SET request_count = CASE
+							WHEN accounts.request_count < accounts.total_requests THEN accounts.request_count
+							WHEN c.oldest_row <= accounts.created_at + 86400000 THEN c.retained
+							ELSE MAX(accounts.request_count - c.retained, 0)
+						END,
+						total_requests = CASE
+							WHEN c.oldest_row <= accounts.created_at + 86400000 THEN c.retained
+							ELSE MAX(accounts.total_requests - c.retained, 0)
+						END
+					FROM (
+						SELECT account_used AS account_id,
+							COUNT(*) AS retained,
+							MIN(timestamp) AS oldest_row
+						FROM requests
+						WHERE account_used IS NOT NULL
+						GROUP BY account_used
+					) c
+					WHERE c.account_id = accounts.id
+						AND (accounts.request_count >= 1.5 * c.retained
+							OR accounts.total_requests >= 1.5 * c.retained)
+				`)
+				.run();
+			log.info(
+				`Applied ${RECOUNT_ACCOUNT_REQUESTS_V1}: corrected ${corrected.changes} account request counter(s)`,
+			);
+		}
 	});
 
-	// Execute the migration transaction
+	// SQLite's documented table-rebuild procedure. The accounts rebuilds DROP
+	// the table, and with FK enforcement on that implicit DELETE cascades into
+	// combo_slots (account_id ON DELETE CASCADE), wiping every slot.
+	// `PRAGMA foreign_keys` is a no-op inside a transaction, so it must be
+	// toggled outside the one migrationTx opens. Enforcement is restored in
+	// `finally` even when the migration throws.
+	const foreignKeysEnabled =
+		(db.query("PRAGMA foreign_keys").get() as { foreign_keys: number })
+			.foreign_keys === 1;
+	if (foreignKeysEnabled) db.run("PRAGMA foreign_keys = OFF");
 	try {
 		migrationTx();
 		log.info("All database migrations completed successfully");
+		if (foreignKeysEnabled) {
+			const violations = db.query("PRAGMA foreign_key_check").all() as Array<
+				Record<string, unknown>
+			>;
+			if (violations.length > 0) {
+				log.error(
+					`Database migration left ${violations.length} foreign key violation(s): ${JSON.stringify(violations.slice(0, 5))}`,
+				);
+			}
+		}
 	} catch (error) {
 		log.error(`Database migration failed: ${(error as Error).message}`);
 		throw error; // Re-throw to allow calling code to handle the failure
+	} finally {
+		if (foreignKeysEnabled) db.run("PRAGMA foreign_keys = ON");
 	}
 }
 

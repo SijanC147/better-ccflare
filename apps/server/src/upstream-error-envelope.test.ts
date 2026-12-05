@@ -199,7 +199,7 @@ function makeHarness(accounts: Account[]): Harness {
 			// old literal took; undefined keeps it.
 			observeRequest: undefined,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 	});
 	return { ctx };
 }

@@ -373,6 +373,35 @@ export function getModelFamilyExhaustionInfo(
 	return exhaustionInfoMap.get(meta) ?? null;
 }
 
+export interface ProviderExclusionDenial {
+	accountName: string;
+	accountId: string;
+	provider: string;
+}
+
+// Set when the forced-account header names an account whose provider this
+// request excludes. proxy.ts reads this to answer provider_excluded instead of
+// the generic pool_exhausted 503.
+const providerExclusionDenialMap = new WeakMap<
+	RequestMeta,
+	ProviderExclusionDenial
+>();
+
+/** Store a provider-exclusion denial on a RequestMeta for downstream consumption */
+export function setProviderExclusionDenial(
+	meta: RequestMeta,
+	denial: ProviderExclusionDenial,
+): void {
+	providerExclusionDenialMap.set(meta, denial);
+}
+
+/** Retrieve a provider-exclusion denial from a RequestMeta (null if not set) */
+export function getProviderExclusionDenial(
+	meta: RequestMeta,
+): ProviderExclusionDenial | null {
+	return providerExclusionDenialMap.get(meta) ?? null;
+}
+
 // ── xAI cache-native conversation affinity (issue #319 minimal slice) ──────
 //
 // Module-level WeakMap to store the derived xAI conv id per RequestMeta,
@@ -718,9 +747,9 @@ export async function getOrderedAccounts(
 		// The auto-refresh scheduler's probes must still get through: that is
 		// how a capped account's window-reset is detected, and a capped account
 		// is neither `paused` nor `rate_limited_until`, so nothing else would
-		// let it back in.
-		const isAutoRefreshBypass =
-			meta.headers?.get("x-better-ccflare-bypass-session") === "true";
+		// let it back in. The gate is the process-local probe secret, not the
+		// bypass marker: any client can set `x-better-ccflare-bypass-session`.
+		const isVerifiedInternalProbe = isInternalProbe(meta.headers, ctx);
 		// Deliberately narrow: this removes ONLY usage-capped accounts. The
 		// paused / requires_reauth / rate_limited_until checks stay where they
 		// already are, inside the strategies, because some of them rely on
@@ -728,7 +757,7 @@ export async function getOrderedAccounts(
 		// account before deciding anything). Filtering those here too would
 		// silently change strategy behaviour, which is not what this fix is for.
 		const now = Date.now();
-		const candidates = isAutoRefreshBypass
+		const candidates = isVerifiedInternalProbe
 			? allAccounts
 			: allAccounts.filter((account) => {
 					const usage = usageSnapshot(account);
@@ -780,9 +809,9 @@ export async function getOrderedAccounts(
 			});
 		}
 		return {
-			ordered: isAutoRefreshBypass
+			ordered: isVerifiedInternalProbe
 				? // Probes keep the strategy's order: they target accounts, not quota.
-					ctx.strategy.select(permitted, meta)
+					ctx.strategy.select(permitted, meta, true)
 				: selectOverageLast(permitted, meta, ctx, now),
 			all: allAccounts,
 		};
@@ -823,13 +852,13 @@ function selectOverageLast(
 	const plan = candidates.filter((a) => !isOverage(a, now));
 	const overage = candidates.filter((a) => isOverage(a, now));
 	if (plan.length === 0 || overage.length === 0) {
-		return ctx.strategy.select(candidates, meta);
+		return ctx.strategy.select(candidates, meta, false);
 	}
 	log.info(
 		`Overage last: ${overage.length} account(s) serving only on extra usage or credits held behind ${plan.length} account(s) with plan quota`,
 	);
 	return [
-		...ctx.strategy.select(plan, meta),
+		...ctx.strategy.select(plan, meta, false),
 		...overage
 			.filter((account) => isAccountAvailable(account, now))
 			.sort((a, b) => a.priority - b.priority),
@@ -1278,6 +1307,68 @@ export async function selectAccountsForRequest(
 		}
 	};
 
+	// Filter out excluded providers (e.g. claude-oauth excluded by the responses adapter)
+	const excludeProviders =
+		meta.headers
+			?.get("x-better-ccflare-exclude-providers")
+			?.split(",")
+			.map((p) => p.trim())
+			.filter(Boolean) ?? [];
+
+	/**
+	 * Whether `account`'s provider is excluded for this request. Split out of
+	 * `applyExclusions` so a caller can test membership WITHOUT emitting that
+	 * function's warning: the warning counts the list it was handed, and the
+	 * combo path hands it the whole fleet while caring only about the slots it
+	 * actually skips.
+	 */
+	const isProviderExcluded = (a: Account): boolean => {
+		for (const ex of excludeProviders) {
+			// "anthropic-oauth" targets only Anthropic OAuth accounts (refresh_token present),
+			// leaving Anthropic API key accounts (console mode) eligible.
+			if (ex === "anthropic-oauth") {
+				if (a.provider === "anthropic" && a.refresh_token != null) return true;
+			} else if (a.provider === ex) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	/**
+	 * Whether `account` is out for this request for good: its provider is
+	 * excluded, or it is an Anthropic OAuth account after one already refused
+	 * this OpenAI-gateway request (SB23-2781). The combo paths resolve their
+	 * permit set from this, so neither drop is ever recorded as a deferral.
+	 */
+	const isExcludedForRequest = (a: Account): boolean =>
+		isSkippedAfterOAuthRefusal(meta, a) || isProviderExcluded(a);
+
+	const applyExclusions = (candidates: Account[]): Account[] => {
+		let accounts = candidates;
+		// Set once an OAuth account refused this OpenAI-gateway request with a
+		// windowless 429; proxy.ts's step-10 re-selection then never offers
+		// another OAuth account for it (SB23-2781).
+		if (meta.gatewayOAuthRefused === true) {
+			const kept = accounts.filter((a) => !isSkippedAfterOAuthRefusal(meta, a));
+			if (kept.length < accounts.length) {
+				log.info(
+					`Skipping ${accounts.length - kept.length} Anthropic OAuth account(s): one already refused this OpenAI-gateway request`,
+				);
+			}
+			accounts = kept;
+		}
+		if (excludeProviders.length === 0) return accounts;
+		const filtered = accounts.filter((a) => !isProviderExcluded(a));
+		const skipped = accounts.length - filtered.length;
+		if (skipped > 0) {
+			log.warn(
+				`Skipping ${skipped} account(s) excluded for this request type (Codex CLI traffic must not use Anthropic OAuth accounts)`,
+			);
+		}
+		return filtered;
+	};
+
 	// Check if a specific account is requested via special header
 	if (meta.headers) {
 		const forcedAccountId = meta.headers.get("x-better-ccflare-account-id");
@@ -1321,6 +1412,21 @@ export async function selectAccountsForRequest(
 						setApiKeyRestrictionDenial(meta, {
 							scope: "forced account",
 							removed: 1,
+						});
+						return [];
+					}
+
+					// After the key-restriction refusal on purpose: a restricted
+					// key must not learn about accounts it may not name.
+					if (isProviderExcluded(forcedAccount)) {
+						const provider = forcedAccount.provider ?? "unknown";
+						log.warn(
+							`Forced account ${forcedAccount.name} uses provider ${provider}, which this request excludes — refusing rather than substituting the account`,
+						);
+						setProviderExclusionDenial(meta, {
+							accountName: forcedAccount.name,
+							accountId: forcedAccount.id,
+							provider,
 						});
 						return [];
 					}
@@ -1382,10 +1488,8 @@ export async function selectAccountsForRequest(
 					// deliberately keeps re-probing those accounts (every 10 min) so a
 					// transiently broken account can prove itself healthy again and be
 					// auto-resumed (#262) — a probe that never reaches the account it names
-					// can never do that. The bypass header alone must NOT unlock it: only
-					// the scheduler holds the process-local probe secret.
-					const isAutoRefreshBypass =
-						meta.headers.get("x-better-ccflare-bypass-session") === "true";
+					// can never do that. The bypass headers alone must NOT unlock any of
+					// this: only the scheduler holds the process-local probe secret.
 					const forcedUsage = usageSnapshot(forcedAccount);
 					const available = isAccountAvailable(
 						forcedAccount,
@@ -1414,9 +1518,12 @@ export async function selectAccountsForRequest(
 					const isFailureThresholdPaused =
 						!!forcedAccount.paused &&
 						forcedAccount.pause_reason === "failure_threshold";
+					// The keepalive scheduler also force-routes with the secret, so
+					// the generic verified check gates those cases.
+					const isVerifiedInternalProbe = isInternalProbe(meta.headers, ctx);
 					const allowThrough =
 						available ||
-						(isAutoRefreshBypass &&
+						(isVerifiedInternalProbe &&
 							!forcedAccount.requires_reauth &&
 							(isOveragePaused || isRateLimited || isUsageCapped)) ||
 						(isInternalAutoRefreshProbe &&
@@ -1506,68 +1613,6 @@ export async function selectAccountsForRequest(
 			}
 		}
 	}
-
-	// Filter out excluded providers (e.g. claude-oauth excluded by the responses adapter)
-	const excludeProviders =
-		meta.headers
-			?.get("x-better-ccflare-exclude-providers")
-			?.split(",")
-			.map((p) => p.trim())
-			.filter(Boolean) ?? [];
-
-	/**
-	 * Whether `account`'s provider is excluded for this request. Split out of
-	 * `applyExclusions` so a caller can test membership WITHOUT emitting that
-	 * function's warning: the warning counts the list it was handed, and the
-	 * combo path hands it the whole fleet while caring only about the slots it
-	 * actually skips.
-	 */
-	const isProviderExcluded = (a: Account): boolean => {
-		for (const ex of excludeProviders) {
-			// "anthropic-oauth" targets only Anthropic OAuth accounts (refresh_token present),
-			// leaving Anthropic API key accounts (console mode) eligible.
-			if (ex === "anthropic-oauth") {
-				if (a.provider === "anthropic" && a.refresh_token != null) return true;
-			} else if (a.provider === ex) {
-				return true;
-			}
-		}
-		return false;
-	};
-
-	/**
-	 * Whether `account` is out for this request for good: its provider is
-	 * excluded, or it is an Anthropic OAuth account after one already refused
-	 * this OpenAI-gateway request (SB23-2781). The combo paths resolve their
-	 * permit set from this, so neither drop is ever recorded as a deferral.
-	 */
-	const isExcludedForRequest = (a: Account): boolean =>
-		isSkippedAfterOAuthRefusal(meta, a) || isProviderExcluded(a);
-
-	const applyExclusions = (candidates: Account[]): Account[] => {
-		let accounts = candidates;
-		// Set once an OAuth account refused this OpenAI-gateway request with a
-		// windowless 429; proxy.ts's step-10 re-selection then never offers
-		// another OAuth account for it (SB23-2781).
-		if (meta.gatewayOAuthRefused === true) {
-			const kept = accounts.filter((a) => !isSkippedAfterOAuthRefusal(meta, a));
-			if (kept.length < accounts.length) {
-				log.info(
-					`Skipping ${accounts.length - kept.length} Anthropic OAuth account(s): one already refused this OpenAI-gateway request`,
-				);
-			}
-			accounts = kept;
-		}
-		if (excludeProviders.length === 0) return accounts;
-		const filtered = accounts.filter((a) => !isProviderExcluded(a));
-		const skipped = accounts.length - filtered.length;
-		if (skipped > 0) {
-			log.warn(
-				`Skipping ${skipped} account(s) excluded for this request type (Codex CLI traffic must not use Anthropic OAuth accounts)`,
-			);
-		}
-		return filtered;
-	};
 
 	// Try combo-aware routing if a model is provided. Skipped entirely when
 	// skipCombo is set (see the `options` doc above), when combos are switched

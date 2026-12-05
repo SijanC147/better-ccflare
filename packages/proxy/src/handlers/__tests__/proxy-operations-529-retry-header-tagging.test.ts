@@ -149,7 +149,7 @@ function makeContext(seen: SeenHeaders[]): ProxyContext {
 			}),
 			isStreamingResponse: () => false,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: { getStorePayloads: () => true },
 		internalProbeSecret: "test-secret",
 	});

@@ -268,8 +268,11 @@ describe("a legacy database path that is not a regular file", () => {
 			const run = await migrateInSubprocess(dir, newDbPath);
 			expect(run.killed).toBe(false);
 			expect(run.exitCode).toBe(0);
-			expect(run.stdout).toContain("RESULT=true");
-			expect(existsSync(newDbPath)).toBe(true);
+			// SQLite opens the sidecar itself, so the migration refuses instead
+			// of copying past it, and leaves the legacy files alone.
+			expect(run.stdout).toContain("RESULT=false");
+			expect(existsSync(newDbPath)).toBe(false);
+			expect(existsSync(`${legacyDbPath}-wal`)).toBe(true);
 			expect(existsSync(`${newDbPath}-wal`)).toBe(false);
 		} finally {
 			removeFixtureDir(dir);
@@ -284,8 +287,11 @@ describe("a legacy database path that is not a regular file", () => {
 			const run = await migrateInSubprocess(dir, newDbPath);
 			expect(run.killed).toBe(false);
 			expect(run.exitCode).toBe(0);
-			expect(run.stdout).toContain("RESULT=true");
-			expect(existsSync(newDbPath)).toBe(true);
+			// SQLite opens the sidecar itself, so the migration refuses instead
+			// of copying past it, and leaves the legacy files alone.
+			expect(run.stdout).toContain("RESULT=false");
+			expect(existsSync(newDbPath)).toBe(false);
+			expect(existsSync(`${legacyDbPath}-shm`)).toBe(true);
 			expect(existsSync(`${newDbPath}-shm`)).toBe(false);
 		} finally {
 			removeFixtureDir(dir);

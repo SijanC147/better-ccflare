@@ -20,6 +20,7 @@ const baseProps = {
 	onAddDeepseekAccount: noop,
 	onAddSailResearchAccount: noop,
 	onAddOpencodeGoAccount: noop,
+	onAddTokenHarborAccount: noop,
 	onAddAnthropicCompatibleAccount: noop,
 	onAddNanoGPTAccount: noop,
 	onAddOpenAIAccount: noop,

@@ -95,8 +95,9 @@ function makeProxyContextWithAsyncExec(): ProxyContext {
 		// never runs (SB23-2536). Drive the real provider through what it reads.
 		provider: { name: "anthropic" },
 		asyncWriter: {
-			enqueue: mock(async (job: () => void | Promise<void>) => {
-				await job();
+			enqueue: mock((job: () => void | Promise<void>) => {
+				void job();
+				return true;
 			}),
 		},
 		config: { getStorePayloads: () => true },

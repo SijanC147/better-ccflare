@@ -132,6 +132,7 @@ function makeCtx(fiveHourWindowEnabled?: boolean) {
 			enqueue: (job: () => void | Promise<void>) => {
 				const result = Promise.resolve(job());
 				pendingJobs.push(result);
+				return true;
 			},
 		},
 	});

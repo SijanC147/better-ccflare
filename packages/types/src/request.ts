@@ -318,7 +318,7 @@ export interface RequestResponse {
 	 * dashboard does not have. `null` for providers without a peak concept and
 	 * for requests not attributed to an account.
 	 */
-	peakHours?: { active: boolean } | null | undefined;
+	peakHours?: { active: boolean; grace?: boolean } | null | undefined;
 }
 
 // Detailed request with payload

@@ -1,4 +1,11 @@
-import { copyFileSync, existsSync, mkdirSync, statSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import {
+	existsSync,
+	mkdirSync,
+	renameSync,
+	statSync,
+	unlinkSync,
+} from "node:fs";
 import { dirname } from "node:path";
 import { restrictDbFiles } from "./file-modes";
 import { getLegacyDbPath, resolveDbPath } from "./paths";
@@ -89,6 +96,18 @@ export function migrateFromCcflare(): boolean {
 	if (legacyKind === "absent") {
 		return false;
 	}
+	// VACUUM INTO opens the legacy database through SQLite, which opens its
+	// -wal and -shm itself. A FIFO there blocks that open forever, so a
+	// sidecar that exists and is not a regular file refuses the migration
+	// before anything is opened. The legacy files are left as they are.
+	for (const sidecar of [`${legacyDbPath}-wal`, `${legacyDbPath}-shm`]) {
+		if (classifyLegacyPath(sidecar) === "other") {
+			console.error(
+				`⚠️  The legacy database sidecar ${sidecar} is not a regular file, so ${legacyDbPath} was not migrated.`,
+			);
+			return false;
+		}
+	}
 
 	try {
 		// Ensure target directory exists
@@ -97,41 +116,47 @@ export function migrateFromCcflare(): boolean {
 			mkdirSync(newDbDir, { recursive: true, mode: 0o700 });
 		}
 
-		// Copy main database file
-		copyFileSync(legacyDbPath, newDbPath);
+		// VACUUM INTO takes a consistent snapshot through SQLite's pager, so a
+		// live legacy app (or a checkpoint mid-copy) can't leave the copied main
+		// file paired with a stale -wal. The snapshot is self-contained, so the
+		// legacy -wal/-shm are deliberately NOT copied afterwards.
+		// Two-phase rename: VACUUM writes `<target>.partial` then the rename
+		// makes the real path appear atomically, so a crash can't leave a
+		// half-written database behind.
+		const partialPath = `${newDbPath}.partial`;
+		// Single-quote doubling is SQLite's literal escaping (backslash is not
+		// special). VACUUM INTO does not accept host parameter binding for the
+		// destination path.
+		const escapedPartialPath = partialPath.replace(/'/g, "''");
+		let legacyDb: Database | undefined;
+		try {
+			// An options object needs an explicit flag or bun:sqlite throws
+			// SQLITE_MISUSE. VACUUM INTO only reads the source, so a read-only
+			// handle suffices even while the legacy app holds the WAL open.
+			legacyDb = new Database(legacyDbPath, {
+				readonly: true,
+				create: false,
+			});
+			// VACUUM INTO refuses if the target exists, and a crash during an
+			// earlier attempt may have left one behind. Unlink directly and
+			// swallow ENOENT (no exists+unlink TOCTOU window).
+			try {
+				unlinkSync(partialPath);
+			} catch (e) {
+				if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+			}
+			legacyDb.exec(`VACUUM INTO '${escapedPartialPath}'`);
+		} finally {
+			legacyDb?.close();
+		}
+
+		renameSync(partialPath, newDbPath);
 		console.log(`✅ Migrated database from ${legacyDbPath} to ${newDbPath}`);
 
-		// Copy WAL and SHM files if they exist
-		const walPath = `${legacyDbPath}-wal`;
-		const shmPath = `${legacyDbPath}-shm`;
-
-		// Same guard for the sidecars. A FIFO at either of these blocks the same
-		// way, and it blocks after the main database has already been copied, so
-		// the process would hang with a half-finished migration behind it.
-		const walKind = classifyLegacyPath(walPath);
-		if (walKind === "regular") {
-			copyFileSync(walPath, `${newDbPath}-wal`);
-			console.log(`✅ Migrated WAL file`);
-		} else if (walKind === "other") {
-			console.error(
-				`⚠️  The legacy WAL path ${walPath} is not a regular file, so it was not migrated.`,
-			);
-		}
-
-		const shmKind = classifyLegacyPath(shmPath);
-		if (shmKind === "regular") {
-			copyFileSync(shmPath, `${newDbPath}-shm`);
-			console.log(`✅ Migrated SHM file`);
-		} else if (shmKind === "other") {
-			console.error(
-				`⚠️  The legacy SHM path ${shmPath} is not a regular file, so it was not migrated.`,
-			);
-		}
-
-		// copyFileSync reproduces the source mode, and the legacy ccflare.db is
-		// 0644. Opening the database restricts it anyway, but that can be a
-		// separate process minutes later, so do not leave a copy of every
-		// plaintext credential world-readable in the meantime.
+		// VACUUM INTO takes the new file's mode from the umask, so under umask
+		// 022 the snapshot is 0644 with every plaintext credential in it.
+		// Opening the database restricts it anyway, but that can be a separate
+		// process minutes later, so restrict it now.
 		restrictDbFiles(newDbPath);
 
 		console.log(`
@@ -142,6 +167,12 @@ export function migrateFromCcflare(): boolean {
 
 		return true;
 	} catch (error) {
+		// Best-effort cleanup of a half-written snapshot.
+		try {
+			unlinkSync(`${newDbPath}.partial`);
+		} catch {
+			// ENOENT is the normal case (VACUUM never created it).
+		}
 		console.error(`❌ Failed to migrate database: ${error}`);
 		return false;
 	}

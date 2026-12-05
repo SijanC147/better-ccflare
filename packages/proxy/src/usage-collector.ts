@@ -608,6 +608,8 @@ export class UsageCollector {
 	private activePayloadBytes = 0;
 	private pendingPayloadBytes = 0;
 	private pendingPayloadCount = 0;
+	/** Payloads skipped because their request row was dropped (rate-limits the warn). */
+	private payloadsSkippedWithDroppedRow = 0;
 
 	private readonly maxBufferSize: number;
 	private readonly pricingTimeoutMs: number;
@@ -828,15 +830,9 @@ export class UsageCollector {
 			return;
 		}
 
-		// Update account usage if authenticated. Hand over the request's start
-		// time so a session opened by this request is anchored to it rather than
-		// to this queued write's execution time — see incrementUsage.
-		if (msg.accountId && msg.accountId !== NO_ACCOUNT_ID) {
-			const accountId = msg.accountId; // Capture for closure
-			this.asyncWriter.enqueue(async () =>
-				this.dbOps.updateAccountUsage(accountId, msg.timestamp),
-			);
-		}
+		// Account usage counters are incremented once per upstream response by
+		// processProxyResponse (updateAccountMetadata). Incrementing here too
+		// doubled request_count/total_requests/session_request_count.
 	}
 
 	handleChunk(requestId: string, data: Uint8Array): void {
@@ -1239,7 +1235,7 @@ export class UsageCollector {
 			}
 		}
 		// No preliminary INSERT needed — dashboard tracks pending requests via SSE events, not DB queries.
-		this.asyncWriter.enqueue(async () => {
+		const rowQueued = this.asyncWriter.enqueue(async () => {
 			try {
 				await this.dbOps.saveRequest(
 					startMessage.requestId,
@@ -1327,9 +1323,21 @@ export class UsageCollector {
 				const shipSource = preparedPayload.shipJson ?? preparedPayload.json;
 				if (shipSource) shippedBodies = decodePayloadForShipping(shipSource);
 			}
-			if (preparedPayload.json !== null) {
+			if (preparedPayload.json !== null && rowQueued) {
 				this.enqueuePreparedPayload(requestId, preparedPayload);
 			} else {
+				if (preparedPayload.json !== null) {
+					// The row was dropped by metadata backpressure, so queueing the
+					// payload would violate request_payloads' FK and fail as a job.
+					// Count it as a drop and release the reserved bytes instead.
+					this.asyncWriter.recordPayloadDrop(preparedPayload.bytes);
+					this.payloadsSkippedWithDroppedRow++;
+					if (this.payloadsSkippedWithDroppedRow % 100 === 1) {
+						log.warn(
+							`Skipping payload for dropped request row ${requestId} (bytes=${preparedPayload.bytes}). Total skipped: ${this.payloadsSkippedWithDroppedRow}`,
+						);
+					}
+				}
 				this.releasePreparedPayload(preparedPayload);
 			}
 			preparedPayload = null;
@@ -1431,6 +1439,7 @@ export class UsageCollector {
 								startMessage.originalModel ??
 								null,
 							startMessage.timestamp,
+							false,
 						))
 					: null,
 			// Same value handed to saveRequest above, so a dashboard does not have

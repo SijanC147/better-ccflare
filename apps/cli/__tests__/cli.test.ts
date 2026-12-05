@@ -512,6 +512,16 @@ describe("CLI Integration Tests", () => {
 			expect(result.stdout).toMatch(/Retry Attempts\s+3\s+\[Default\]/);
 		});
 
+		it("should reject an unknown flag instead of starting the server", async () => {
+			const result = await runCLI(["--version", "--definitely-not-a-flag"]);
+
+			expect(result.exitCode).toBe(1);
+			// The fork's SB23-3729 message, not upstream's "Unknown option".
+			expect(result.stderr).toContain(
+				"unknown argument: --definitely-not-a-flag",
+			);
+		});
+
 		it("should parse set-priority's two positional arguments", async () => {
 			// Drives the real --set-priority branch in main.ts, which requires
 			// exactly two non-flag arguments (name, priority) following it.

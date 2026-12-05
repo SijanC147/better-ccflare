@@ -120,7 +120,7 @@ function makeContext(
 			}),
 			isStreamingResponse: () => false,
 		},
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: { getStorePayloads: () => false },
 		internalProbeSecret: "test-secret",
 	});

@@ -298,7 +298,7 @@ describe("proxy.ts — pool-exhausted path skips usageCollector for auto-refresh
 				// Optional member production checks for; undefined keeps the path the old literal took.
 				observeRequest: undefined,
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 			internalProbeSecret: "test-secret",
 		});
 
@@ -361,7 +361,7 @@ describe("proxy.ts — pool-exhausted path skips usageCollector for auto-refresh
 				// Optional member production checks for; undefined keeps the path the old literal took.
 				observeRequest: undefined,
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 		});
 
 		const normalRequest = new Request("https://proxy.local/v1/messages", {

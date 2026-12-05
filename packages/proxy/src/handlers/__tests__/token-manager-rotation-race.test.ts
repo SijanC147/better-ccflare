@@ -130,7 +130,10 @@ function makeContext(opts: {
 			},
 			runtime: { clientId: "test-client" },
 			asyncWriter: {
-				enqueue: mock((job: () => Promise<void>) => queuedJobs.push(job)),
+				enqueue: mock((job: () => Promise<void>) => {
+					queuedJobs.push(job);
+					return true;
+				}),
 			},
 		}),
 		queuedJobs,

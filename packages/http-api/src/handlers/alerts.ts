@@ -1,8 +1,10 @@
 import { type AlertEvt, alertEvents } from "@better-ccflare/core";
 import {
+	BadRequest,
 	errorResponse,
 	InternalServerError,
 	jsonResponse,
+	NotFound,
 } from "@better-ccflare/http-common";
 import { Logger } from "@better-ccflare/logger";
 import type { AlertsConfigPayload } from "@better-ccflare/types";
@@ -45,6 +47,23 @@ export function createAlertsConfigSetHandler(context: APIContext) {
 	return async (req: Request): Promise<Response> => {
 		try {
 			const body = (await req.json()) as Partial<AlertsConfigPayload>;
+			const numericFields = [
+				"dailySpendUsd",
+				"tokensPerHour",
+				"requestTokens",
+				"anomalyIntervalMinutes",
+				"anomalyBaselineWindowMinutes",
+				"loopMinRequests",
+				"cooldownMinutes",
+			] as const;
+			for (const field of numericFields) {
+				if (
+					body[field] !== undefined &&
+					!Number.isFinite(Number(body[field]))
+				) {
+					return errorResponse(BadRequest(`${field} must be a finite number`));
+				}
+			}
 			const current = getAlertsConfig(context.config);
 			const next: AlertsConfigPayload = {
 				dailySpendUsd: Number(body.dailySpendUsd ?? current.dailySpendUsd),
@@ -83,7 +102,10 @@ export function createAlertsConfigSetHandler(context: APIContext) {
 export function createAlertAcknowledgeHandler(context: APIContext) {
 	return async (id: string): Promise<Response> => {
 		try {
-			await context.alertService.acknowledgeAlert(id);
+			const acknowledged = await context.alertService.acknowledgeAlert(id);
+			if (!acknowledged) {
+				return errorResponse(NotFound("Alert not found"));
+			}
 			return jsonResponse({ ok: true });
 		} catch (error) {
 			log.error("Alert acknowledge error:", error);

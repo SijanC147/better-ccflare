@@ -148,7 +148,7 @@ function makeContext(provider: XaiProvider | CodexProvider): ProxyContext {
 		},
 		runtime: { clientId: "test" },
 		provider,
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: { getStorePayloads: () => true },
 	});
 }

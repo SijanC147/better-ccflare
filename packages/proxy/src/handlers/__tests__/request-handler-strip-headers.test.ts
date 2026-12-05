@@ -45,6 +45,9 @@ describe("makeProxyRequest strips internal control headers before provider forwa
 			"x-better-ccflare-codex-path": "native_responses",
 			"x-better-ccflare-codex-transport": "sse",
 			"x-better-ccflare-report-upstream-model": "1",
+			"x-better-ccflare-bypass-session": "true",
+			"x-better-ccflare-account-id": "acc-1",
+			"x-better-ccflare-skip-cache": "true",
 			authorization: "Bearer token",
 			"content-type": "application/json",
 		});
@@ -76,6 +79,9 @@ describe("makeProxyRequest strips internal control headers before provider forwa
 			"x-better-ccflare-codex-path",
 			"x-better-ccflare-codex-transport",
 			"x-better-ccflare-report-upstream-model",
+			"x-better-ccflare-bypass-session",
+			"x-better-ccflare-account-id",
+			"x-better-ccflare-skip-cache",
 		]) {
 			expect(sentHeaders?.get(header)).toBeNull();
 		}
@@ -101,6 +107,9 @@ describe("makeProxyRequest strips internal control headers before provider forwa
 				"x-better-ccflare-codex-path": "native_responses",
 				"x-better-ccflare-codex-transport": "sse",
 				"x-better-ccflare-report-upstream-model": "1",
+				"x-better-ccflare-bypass-session": "true",
+				"x-better-ccflare-account-id": "acc-1",
+				"x-better-ccflare-skip-cache": "true",
 				authorization: "Bearer token",
 			},
 		});
@@ -123,6 +132,9 @@ describe("makeProxyRequest strips internal control headers before provider forwa
 			"x-better-ccflare-codex-path",
 			"x-better-ccflare-codex-transport",
 			"x-better-ccflare-report-upstream-model",
+			"x-better-ccflare-bypass-session",
+			"x-better-ccflare-account-id",
+			"x-better-ccflare-skip-cache",
 		]) {
 			expect(sentHeaders?.get(header)).toBeNull();
 		}

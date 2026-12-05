@@ -81,7 +81,12 @@ function makeCtx(
 		},
 		// biome-ignore lint/style/noNonNullAssertion: anthropic provider is always registered in this test environment
 		provider: getProvider("anthropic")!,
-		asyncWriter: { enqueue: (fn: () => unknown) => fn() },
+		asyncWriter: {
+			enqueue: (fn: () => unknown) => {
+				fn();
+				return true;
+			},
+		},
 	});
 }
 

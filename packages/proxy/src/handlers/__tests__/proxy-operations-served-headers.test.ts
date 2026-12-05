@@ -243,7 +243,7 @@ describe("proxyWithAccount — served model/account response headers", () => {
 			"openrouter-main",
 		);
 		// The body is untouched by the decoration.
-		expect(((await response?.json()) as { model: string }).model).toBe(
+		expect(((await response?.json()) as { model: string })?.model).toBe(
 			"qwen/qwen3-coder",
 		);
 	});

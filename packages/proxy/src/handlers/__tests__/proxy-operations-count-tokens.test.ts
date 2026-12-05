@@ -87,7 +87,7 @@ function makeContext(): ProxyContext {
 		},
 		runtime: { clientId: "test" },
 		provider: new CodexProvider(),
-		asyncWriter: { enqueue: mock(() => {}) },
+		asyncWriter: { enqueue: mock(() => true) },
 		config: { getStorePayloads: () => true },
 	});
 }

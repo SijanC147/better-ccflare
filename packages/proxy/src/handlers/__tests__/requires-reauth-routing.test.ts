@@ -69,7 +69,7 @@ describe("requires_reauth routing", () => {
 				getAllAccounts: mock(async () => [flagged, healthy]),
 				getActiveComboForFamily: mock(async () => null),
 			},
-			asyncWriter: { enqueue: mock(() => {}) },
+			asyncWriter: { enqueue: mock(() => true) },
 		});
 		const meta = {
 			id: "request-1",

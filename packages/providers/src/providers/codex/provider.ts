@@ -9,6 +9,7 @@ import { sanitizeProxyHeaders } from "@better-ccflare/http-common";
 import { Logger } from "@better-ccflare/logger";
 import type { AnthropicImageContent } from "@better-ccflare/openai-formats";
 import {
+	readClientReasoningEffort,
 	resolveReasoningEffort,
 	sanitizeSchemaForOpenAI,
 	toOpenAIImagePart,
@@ -124,7 +125,7 @@ const TOKEN_URL = "https://auth.openai.com/oauth/token";
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
 export const CODEX_DEFAULT_ENDPOINT =
 	"https://chatgpt.com/backend-api/codex/responses";
-export const CODEX_VERSION = "0.171.0";
+export const CODEX_VERSION = "0.174.0";
 /** Hosts that are OpenAI's own Codex/Responses API, not a custom endpoint. */
 const OPENAI_PROMPT_CACHE_HOSTS = new Set(["chatgpt.com", "api.openai.com"]);
 export const CODEX_USER_AGENT = `codex-cli/${CODEX_VERSION} (Windows 10.0.26100; x64)`;
@@ -515,7 +516,7 @@ interface AnthropicRequest {
 function toCodexInputImageItem(block: unknown): CodexInputImageItem | null {
 	if (!block || typeof block !== "object") return null;
 	const part = toOpenAIImagePart(block as AnthropicImageContent);
-	if (!part || part.type !== "image_url") return null;
+	if (part?.type !== "image_url") return null;
 	const url = part.image_url?.url;
 	if (typeof url !== "string" || url.length === 0) return null;
 	return { type: "input_image", image_url: url };
@@ -1918,11 +1919,7 @@ export class CodexProvider extends BaseProvider {
 			) {
 				for (const rawBlock of item.content) {
 					const block = rawBlock as Record<string, unknown>;
-					if (
-						!block ||
-						block.type !== "output_text" ||
-						typeof block.text !== "string"
-					)
+					if (block?.type !== "output_text" || typeof block.text !== "string")
 						return null;
 					content.push({ type: "text", text: block.text });
 				}
@@ -3043,7 +3040,7 @@ export class CodexProvider extends BaseProvider {
 			| { effort?: string; summary?: unknown; context?: unknown }
 			| undefined;
 		const reasoningEffort =
-			passthroughReasoning?.effort ?? body.reasoning?.effort;
+			passthroughReasoning?.effort ?? readClientReasoningEffort(body);
 		const reasoningResolution = resolveReasoningEffort(reasoningEffort, {
 			sourceModel: body.model,
 			targetModel: model,
