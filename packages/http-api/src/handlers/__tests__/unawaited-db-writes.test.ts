@@ -1,4 +1,15 @@
-import { describe, expect, it, mock, spyOn } from "bun:test";
+import {
+	afterAll,
+	beforeAll,
+	describe,
+	expect,
+	it,
+	mock,
+	spyOn,
+} from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { agentRegistry } from "@better-ccflare/agents";
 import { ValidationError } from "@better-ccflare/core";
 import { BadRequest } from "@better-ccflare/http-common";
@@ -287,6 +298,29 @@ describe("createAccountForceResetRateLimitHandler write persistence", () => {
 });
 
 describe("createOAuthInitHandler session persistence", () => {
+	// The handler constructs `new Config()` with no path, which refuses to fall
+	// through to the operator's real config under NODE_ENV=test unless a
+	// redirect is set (PR #159). Without one the handler answers 500 before it
+	// reaches the write, so these cases passed only when an earlier test file
+	// in the same process had set XDG_CONFIG_HOME. The v3.52.0-rc.1 release
+	// run ordered the files the other way. Redirect explicitly, as
+	// oauth.test.ts does.
+	let configHome = "";
+	let priorConfigHome: string | undefined;
+	beforeAll(() => {
+		configHome = mkdtempSync(join(tmpdir(), "ccflare-unawaited-oauth-"));
+		priorConfigHome = process.env.XDG_CONFIG_HOME;
+		process.env.XDG_CONFIG_HOME = configHome;
+	});
+	afterAll(() => {
+		if (priorConfigHome === undefined) {
+			delete process.env.XDG_CONFIG_HOME;
+		} else {
+			process.env.XDG_CONFIG_HOME = priorConfigHome;
+		}
+		rmSync(configHome, { recursive: true, force: true });
+	});
+
 	const makeHandler = (createOAuthSession: () => Promise<void>) => {
 		const dbOps = {
 			getAllAccounts: async () => [],
@@ -317,13 +351,24 @@ describe("createOAuthInitHandler session persistence", () => {
 
 	it("does not respond until the write settles", async () => {
 		const gate = deferred<void>();
-		const handler = makeHandler(() => gate.promise);
+		const writeStarted = deferred<void>();
+		const handler = makeHandler(() => {
+			writeStarted.resolve();
+			return gate.promise;
+		});
 		let responded = false;
 		const responsePromise = call(handler).then((res) => {
 			responded = true;
 			return res;
 		});
-		await new Promise((resolve) => setTimeout(resolve, 20));
+		// Wait for the handler to reach the write rather than for a fixed
+		// time. Racing the response means a handler that answers without
+		// writing fails here instead of hanging.
+		await Promise.race([writeStarted.promise, responsePromise]);
+		expect(responded).toBe(false);
+		// Drain every pending microtask: a handler that did not await the
+		// write would have responded by now.
+		await new Promise((resolve) => setImmediate(resolve));
 		expect(responded).toBe(false);
 		gate.resolve();
 		expect((await responsePromise).status).toBe(200);
