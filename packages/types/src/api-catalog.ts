@@ -930,6 +930,19 @@ export const API_ROUTES: ApiRoute[] = [
 	},
 	{
 		method: "GET",
+		path: "/api/config/credential-masking",
+		category: "Config",
+		summary: "Whether credential masking of stored and proxied payloads is on.",
+	},
+	{
+		method: "POST",
+		path: "/api/config/credential-masking",
+		category: "Config",
+		summary: "Turn credential masking on or off.",
+		bodyHint: '{"enabled": true}',
+	},
+	{
+		method: "GET",
 		path: "/api/config/openobserve",
 		category: "Config",
 		summary: "OpenObserve settings. The token is never returned.",

@@ -30,6 +30,7 @@ import {
 	RETRY_DEFAULTS,
 	type StrategyName,
 	setCostTrackingEnabled as setCostTrackingFlag,
+	setCredentialMaskingEnabled as setCredentialMaskingFlag,
 	TIME_CONSTANTS,
 	ValidationError,
 	validateEndpointUrl,
@@ -923,6 +924,7 @@ export interface ConfigData {
 	force_account_model?: boolean;
 	use_extra_usage?: boolean;
 	cost_tracking_enabled?: boolean | undefined;
+	credential_masking_enabled?: boolean | undefined;
 	web_search_enabled?: boolean;
 	web_search_max_result_chars?: number;
 	web_search_bypass_header?: boolean;
@@ -1211,6 +1213,9 @@ export class Config extends EventEmitter {
 		// Validate config path for security
 		this.configPath = validatePathOrThrow(rawPath, {
 			description: "config file",
+			// A symlinked config (dotfiles) is supported; the trust walk below
+			// checks each link hop, so the validator's blanket refusal stays off.
+			blockSymlinks: false,
 		});
 		this.loadConfig();
 	}
@@ -3876,6 +3881,20 @@ export class Config extends EventEmitter {
 	setCostTrackingEnabled(value: boolean): void {
 		this.set("cost_tracking_enabled", value);
 		setCostTrackingFlag(this.getCostTrackingEnabled());
+	}
+
+	/** Whether request payloads have credentials masked before storage. */
+	getCredentialMaskingEnabled(): boolean {
+		return this.resolveFlag(this.data.credential_masking_enabled, false).value;
+	}
+
+	getCredentialMaskingEnabledSource(): "file" | "default" {
+		return this.resolveFlag(this.data.credential_masking_enabled, false).source;
+	}
+
+	setCredentialMaskingEnabled(value: boolean): void {
+		this.set("credential_masking_enabled", value);
+		setCredentialMaskingFlag(this.getCredentialMaskingEnabled());
 	}
 
 	/** CLI notification: reload this flag only, keeping other live settings intact. */

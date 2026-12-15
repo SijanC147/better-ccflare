@@ -5,12 +5,13 @@ fork from **tombii/better-ccflare**. Maintained by the `/sync-upstream` slash co
 Newest entries first. Do not hand-edit the `last-sync-sha` marker — `/sync-upstream`
 owns it for idempotency.
 
-<!-- last-sync-sha: a79c0104897c4f860077b038ce9b5a34a42bd11a -->
+<!-- last-sync-sha: 69bfef5ea8fa31aa7e4bda5c2f1db5ac42a2fdf4 -->
 
 ## Sync History
 
 | Date | Upstream Branch | SHA Range | Commits | Conflicts | Strategy | Verification | PR |
 |------|-----------------|-----------|---------|-----------|----------|--------------|----|
+| 2026-12-15 | main | `a79c0104..69bfef5e` | 35 (32 non-merge) | 11 files (all UU) | merge --no-ff | see the entry below | see the sync PR |
 | 2026-12-05 | main | `132fd644..a79c0104` | 74 (61 non-merge) | 53 files (47 UU, 6 modify/delete) | merge --no-ff | see the entry below | see the PR for SB23-17121 |
 | 2026-11-23 | main | `9c444e45..132fd644` | 5 (non-merge) | 4 files (all UU) | merge --no-ff | see the entry below | see the PR for SB23-13649 |
 | 2026-11-18 | main | `55e69473..9c444e45` | 111 (non-merge) | 68 files (66 UU, 2 DU) | merge --no-ff | see the entry below | see the PR for SB23-12667 |
@@ -29,6 +30,22 @@ owns it for idempotency.
 ---
 
 <!-- New sync entries are appended below this line, newest first. -->
+
+## 2026-12-15: `a79c0104..69bfef5e` (32 upstream commits)
+
+Upstream themes: credential masking for proxied and stored payloads (`credential_masking_enabled`), SQLite and backup file permission hardening (`file-permissions.ts`), Bedrock tool and cache-token translation, OAuth state checked on the Codex CLI callback, agents directory symlink handling, http-api 400 and 4xx fixes, zai probe suppression, stopping OAuth refresh-token logging.
+
+Conflicts, 11 files, all UU:
+- `package.json`, `apps/cli/package.json`: kept the fork's version 3.51.0, Bun 1.4.4 and biome 2.4.10. Upstream's Bun 1.4.5 and biome 2.6.9 were not adopted (`SB23-17123`).
+- `agents/discovery.ts`, `config/index.ts`: union, with `| undefined` for `exactOptionalPropertyTypes`.
+- `cli-commands/account.ts`, `core/index.ts`: union of imports and exports.
+- `migrate-from-ccflare.ts`, `migrations.ts`, `database-operations.ts`: both sides' chmod helpers kept. In the directory `mkdir` hunk the fork wins: the fork never chmods an existing directory it may not own, and its Config class corrects the default directory.
+- `http-api/oauth.ts`: upstream's best-effort `deleteOAuthSession` cleanup.
+- `proxy/usage-collector.ts`: the fork's header redaction and OpenObserve ship copy kept, upstream's response-body credential masking added inside the bodies block.
+
+Upstream tests were adjusted to the fork's strict types (`exactOptionalPropertyTypes`, fork-only `Account` and `StartMessage` fields).
+
+Follow-ups: two chmod helper modules now coexist (`file-modes.ts`, `file-permissions.ts`), worth folding into one.
 
 ## 2026-12-05: `132fd644..a79c0104` (61 upstream commits)
 

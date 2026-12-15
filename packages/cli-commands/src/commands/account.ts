@@ -38,6 +38,7 @@ import {
 import { type AccountListItem, MS_PER_HOUR } from "@better-ccflare/types";
 import { type PromptAdapter, stdPromptAdapter } from "../prompts/index";
 import { openBrowser } from "../utils/browser";
+import { createOAuthCallbackHandler } from "../utils/oauth-callback-state";
 import { notifyServerToReload, postLocalControl } from "./local-control-notify";
 
 // Extended type for CLI-specific options that includes adapter functionality
@@ -1063,6 +1064,10 @@ async function createCodexOAuthAccount(
 		);
 	}
 
+	// Capture the state embedded in the auth URL so the callback can be verified.
+	// Without this an attacker can inject an arbitrary code via the loopback port.
+	const expectedState = new URL(authUrl).searchParams.get("state");
+
 	// Start local HTTP server on port 1455 to capture the OAuth callback
 	const callbackPromise = new Promise<{ code: string; state: string }>(
 		(resolve, reject) => {
@@ -1074,27 +1079,21 @@ async function createCodexOAuthAccount(
 				5 * 60 * 1000,
 			);
 
-			const server = createServer((req, _res) => {
-				if (!req.url?.startsWith("/auth/callback")) return;
+			const handleCallback = createOAuthCallbackHandler(
+				expectedState,
+				(error, result) => {
+					clearTimeout(timeout);
+					server.close();
 
-				const url = new URL(req.url, "http://localhost:1455");
-				const code = url.searchParams.get("code");
-				const state = url.searchParams.get("state");
+					if (error || !result) {
+						reject(error ?? new Error("OAuth callback rejected."));
+						return;
+					}
+					resolve(result);
+				},
+			);
 
-				_res.writeHead(200, { "Content-Type": "text/html" });
-				_res.end(
-					"<html><body><h2>Authentication successful!</h2><p>You can close this tab and return to the terminal.</p></body></html>",
-				);
-
-				clearTimeout(timeout);
-				server.close();
-
-				if (!code) {
-					reject(new Error("No authorization code received in callback."));
-					return;
-				}
-				resolve({ code, state: state || "" });
-			});
+			const server = createServer(handleCallback);
 
 			server.listen(1455, "127.0.0.1", () => {
 				console.log(

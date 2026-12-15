@@ -3,6 +3,7 @@ import { AdvancedSettingsCard } from "./overview/AdvancedSettingsCard";
 import { CacheKeepaliveCard } from "./overview/CacheKeepaliveCard";
 import { ClaudeCodeEndpointsCard } from "./overview/ClaudeCodeEndpointsCard";
 import { CostTrackingCard } from "./overview/CostTrackingCard";
+import { CredentialMaskingCard } from "./overview/CredentialMaskingCard";
 import { DataRetentionCard } from "./overview/DataRetentionCard";
 import { GithubTokenCard } from "./overview/GithubTokenCard";
 import { OpenAIGatewaysCard } from "./overview/OpenAIGatewaysCard";
@@ -24,6 +25,7 @@ export const SettingsTab = React.memo(() => {
 				<SystemCacheTtlCard />
 				<UsageThrottlingCard />
 				<CostTrackingCard />
+				<CredentialMaskingCard />
 				<DataRetentionCard />
 				<RequestStorageCard />
 				<RetryCard />

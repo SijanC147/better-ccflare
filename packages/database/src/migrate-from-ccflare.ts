@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { restrictDbFiles } from "./file-modes";
+import { restrictDbFilePermissions } from "./file-permissions";
 import { getLegacyDbPath, resolveDbPath } from "./paths";
 
 type LegacyPathKind = "absent" | "regular" | "other";
@@ -151,6 +152,7 @@ export function migrateFromCcflare(): boolean {
 		}
 
 		renameSync(partialPath, newDbPath);
+		restrictDbFilePermissions(newDbPath);
 		console.log(`✅ Migrated database from ${legacyDbPath} to ${newDbPath}`);
 
 		// VACUUM INTO takes the new file's mode from the umask, so under umask
