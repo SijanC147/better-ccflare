@@ -24,6 +24,7 @@ import {
 	registerDisposable,
 	restrictToReportedWindows,
 	setCostTrackingEnabled,
+	setCredentialMaskingEnabled,
 	setForceAccountModel,
 	setPricingLogger,
 	setUseExtraUsage,
@@ -1462,9 +1463,13 @@ export default async function startServer(options?: {
 		try {
 			validatedSslKeyPath = validatePathOrThrow(sslKeyPath, {
 				description: "SSL key file",
+				// Let's Encrypt live/ files are symlinks into archive/.
+				blockSymlinks: false,
 			});
 			validatedSslCertPath = validatePathOrThrow(sslCertPath, {
 				description: "SSL certificate file",
+				// Let's Encrypt live/ files are symlinks into archive/.
+				blockSymlinks: false,
 			});
 		} catch (error) {
 			// Don't expose path details in error messages - log to server only
@@ -1512,6 +1517,7 @@ export default async function startServer(options?: {
 	// env > reasoning_efforts config field) here and on every change below.
 	setReasoningEffortOverrides(config.getReasoningEffortOverrides());
 	setCostTrackingEnabled(config.getCostTrackingEnabled());
+	setCredentialMaskingEnabled(config.getCredentialMaskingEnabled());
 	// Same constraint for "use extra usage": the usage snapshot that gates
 	// admission is built in providers. Seed it from the environment first (a
 	// one-time adoption into the config file), then mirror the result.

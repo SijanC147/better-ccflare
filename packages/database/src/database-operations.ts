@@ -50,6 +50,7 @@ import {
 	PG_CLIENT_QUERY_TIMEOUT_MS,
 } from "./adapters/bun-sql-adapter";
 import { restrictDbFiles } from "./file-modes";
+import { restrictDbFilePermissions } from "./file-permissions";
 import { EMBEDDED_INCREMENTAL_VACUUM_WORKER_CODE } from "./inline-incremental-vacuum-worker";
 import { EMBEDDED_VACUUM_WORKER_CODE } from "./inline-vacuum-worker";
 import { ensureSchema, runMigrations } from "./migrations";
@@ -721,6 +722,7 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 
 			this.sqliteDb = new Database(resolvedPath, { create: true });
+			restrictDbFilePermissions(resolvedPath);
 
 			// The accounts table stores api_key, refresh_token and access_token as
 			// plaintext TEXT, so the database must not be readable by other local
@@ -748,6 +750,9 @@ export class DatabaseOperations implements StrategyStore, Disposable {
 
 			ensureSchema(this.sqliteDb);
 			runMigrations(this.sqliteDb, resolvedPath);
+			// WAL mode + the migrations above create -wal/-shm under the default
+			// umask, so restrict them once they exist.
+			restrictDbFilePermissions(resolvedPath);
 
 			this.adapter = new BunSqlAdapter(this.sqliteDb);
 		}
@@ -1443,7 +1448,7 @@ OAuth tokens will need to be re-authenticated.
 		return withDatabaseRetry(
 			async () => {
 				const changes = await this.accounts.clearRateLimitState(accountId);
-				return changes >= 0;
+				return changes > 0;
 			},
 			this.retryConfig,
 			"forceResetAccountRateLimit",

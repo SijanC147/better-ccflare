@@ -130,6 +130,9 @@ export function createAgentPreferenceUpdateHandler(
 			});
 		} catch (error) {
 			log.error("Error updating agent preference:", error);
+			if (error instanceof SyntaxError) {
+				return errorResponse(BadRequest("Invalid JSON body"));
+			}
 			if (error instanceof HttpError) {
 				return jsonResponse({ error: error.message }, error.status);
 			}
@@ -180,6 +183,22 @@ export function createWorkspacesListHandler() {
 			return jsonResponse({ error: "Failed to fetch workspaces" }, 500);
 		}
 	};
+}
+
+/**
+ * An error whose message is safe to return to the caller: an HttpError, or a
+ * core AppError (e.g. ValidationError) carrying a 4xx statusCode.
+ */
+function isClientError(error: unknown): boolean {
+	if (error instanceof HttpError) return true;
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		"statusCode" in error &&
+		typeof error.statusCode === "number" &&
+		error.statusCode >= 400 &&
+		error.statusCode < 500
+	);
 }
 
 export function createBulkAgentPreferenceUpdateHandler(
@@ -238,8 +257,12 @@ export function createBulkAgentPreferenceUpdateHandler(
 		} catch (error) {
 			log.error("Error updating agent preferences in bulk:", error);
 
-			if (error instanceof Error) {
-				return errorResponse(BadRequest(error.message));
+			if (error instanceof SyntaxError) {
+				return errorResponse(BadRequest("Invalid JSON body"));
+			}
+
+			if (isClientError(error)) {
+				return errorResponse(error);
 			}
 
 			return jsonResponse({ error: "Failed to update agent preferences" }, 500);

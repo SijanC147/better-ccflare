@@ -57,6 +57,7 @@ export {
 	normalizeBuildVersion,
 } from "./build-identity";
 export * from "./cost-tracking";
+export * from "./credential-masking";
 export * from "./extra-usage";
 export * from "./force-account-model";
 export {
@@ -141,6 +142,7 @@ export {
 	type ResolverRuleInput,
 	ResolverSnapshot,
 } from "./project-resolver";
+export * from "./redact-credentials";
 export * from "./request-events";
 export { RETRY_BOUNDS } from "./retry-bounds";
 export { SESSION_DURATION_BOUNDS } from "./session-bounds";

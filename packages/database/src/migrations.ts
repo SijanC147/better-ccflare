@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Logger } from "@better-ccflare/logger";
 import { restrictDbFile } from "./file-modes";
+import { chmodOwnerOnly } from "./file-permissions";
 import {
 	addPerformanceIndexes,
 	dropRedundantRequestIndexes,
@@ -1277,6 +1278,9 @@ export function runMigrations(db: Database, dbPath?: string): void {
 						// 0644 for as long as the window lasts.
 						restrictDbFile(tempBackupPath);
 						fs.renameSync(tempBackupPath, backupPath);
+						// The backup is a full copy of the DB, tokens included, and
+						// VACUUM INTO creates it 0644 under the default umask.
+						chmodOwnerOnly(backupPath, 0o600);
 						log.info(`Database backup created at: ${backupPath}`);
 						pruneOldBackups(absoluteSourcePath);
 					} catch (vacuumError) {
