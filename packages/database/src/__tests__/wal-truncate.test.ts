@@ -244,8 +244,30 @@ describe("WAL growth controls", () => {
 			// The checkpoint runs in a worker thread: a synchronous call on the
 			// main connection would freeze the event loop while SQLite copies
 			// the WAL backlog into the database file.
+			//
+			// The worker's request is held until the test releases it, so the
+			// checkpoint cannot have run yet however fast the machine is. An
+			// earlier form raced a setTimeout(0) against the worker's reply and
+			// failed whenever the worker won (SB23-9319).
 			const dbPath = path.join(tmpDir, "async.db");
 			const dbOps = new DatabaseOperations(dbPath);
+			const RealWorker = globalThis.Worker;
+			let release!: () => void;
+			const released = new Promise<void>((resolve) => {
+				release = resolve;
+			});
+			let spawned = 0;
+			class GatedWorker extends RealWorker {
+				constructor(...args: ConstructorParameters<typeof Worker>) {
+					super(...args);
+					spawned++;
+				}
+				// The runner posts the request alone, with no transfer list.
+				override postMessage(message: unknown): void {
+					void released.then(() => super.postMessage(message));
+				}
+			}
+			let pending: ReturnType<DatabaseOperations["truncateWal"]> | undefined;
 			try {
 				const db = dbOps.getDatabase();
 				db.run("PRAGMA wal_autocheckpoint = 0");
@@ -254,17 +276,27 @@ describe("WAL growth controls", () => {
 					db.run("INSERT INTO filler VALUES (?)", ["x".repeat(2000)]);
 				}
 
-				let ticked = false;
-				const timer = setTimeout(() => {
-					ticked = true;
-				}, 0);
-				const result = await dbOps.truncateWal();
-				clearTimeout(timer);
+				globalThis.Worker = GatedWorker;
+				let settled = false;
+				pending = dbOps.truncateWal();
+				void pending.then(() => {
+					settled = true;
+				});
+				await new Promise((resolve) => setImmediate(resolve));
+				// The call returned to the event loop with the checkpoint
+				// handed to a worker and not yet run.
+				expect(spawned).toBe(1);
+				expect(settled).toBe(false);
+				expect(fs.statSync(`${dbPath}-wal`).size).toBeGreaterThan(0);
+
+				release();
+				const result = await pending;
 				expect(result?.busy).toBe(false);
-				// The event loop got a chance to run while the checkpoint was
-				// in flight (the timer fired before the await resolved).
-				expect(ticked).toBe(true);
+				expect(fs.statSync(`${dbPath}-wal`).size).toBe(0);
 			} finally {
+				release();
+				await pending;
+				globalThis.Worker = RealWorker;
 				await dbOps.close();
 			}
 		});
